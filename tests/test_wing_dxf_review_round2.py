@@ -1,4 +1,4 @@
-"""Reproduction tests for the bbf72fd additional review (items 1-3).
+"""Reproduction tests for the the review additional review (items 1-3).
 
 Fictional teams/data only.  Each case was added before the fix;
 unowned PC settings, short broken JSON and contradictory input

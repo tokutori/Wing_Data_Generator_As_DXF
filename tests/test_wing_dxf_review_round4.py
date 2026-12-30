@@ -1,4 +1,4 @@
-"""Reproduction tests for the 2ff12ba review.
+"""Reproduction tests for the the review review.
 
 CSV assignment checking and conversion must share one format-specific
 parse: a leading blank/whitespace line (or a common-settings block

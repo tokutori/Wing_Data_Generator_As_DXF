@@ -1,4 +1,4 @@
-"""Reproduction tests for the ff506ca review (items 1-5).
+"""Reproduction tests for the the review review (items 1-5).
 
 Fictional teams/data only.  Each case was added before the fix and
 failed; after the fix the other team's settings never generate.
@@ -106,7 +106,7 @@ class ReviewTests(unittest.TestCase):
         # Without embedded processing the request is not
         # self-contained, so another team's PC settings refuse.
         # (A complete embedded processing generates independently
-        # of PC state; see test_wing_dxf_review_bbf72fd.)
+        # of PC state; see test_wing_dxf_review_round2.)
         del request['processing']
         path = self.root / 'request.json'
         path.write_text(json.dumps(request), encoding='utf-8')

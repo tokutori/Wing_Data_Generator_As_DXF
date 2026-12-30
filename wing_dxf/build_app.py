@@ -80,7 +80,14 @@ def _build(output, name, platform_options):
             '--hidden-import', f'wing_dxf._geom.{module}',
         ))
     command.append(str(PACKAGE / 'gui.py'))
-    subprocess.run(command, cwd=PROJECT, check=True)
+    # Keep build-environment personal paths out of the frozen artifact:
+    # point home-directory variables at a neutral directory and drop the
+    # user name, so embedded modules cannot record the builder's home.
+    env = {k: v for k, v in os.environ.items()
+           if k not in ('USER', 'USERNAME', 'LOGNAME')}
+    with tempfile.TemporaryDirectory(prefix='wingdxf-build-home-') as home:
+        env.update(HOME=home, USERPROFILE=home, PYTHONDONTWRITEBYTECODE='1')
+        subprocess.run(command, cwd=PROJECT, check=True, env=env)
 
 
 def _receipt_ok(receipt, expected_hashes):

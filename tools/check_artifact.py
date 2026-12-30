@@ -1,0 +1,140 @@
+#!/usr/bin/env python3
+"""Inspect a packaged WingDXF artifact for build-environment personal data.
+
+Scans plain files plus embedded containers that a plain grep cannot see
+into: PyInstaller CArchive entries, PYZ modules, and zip members such as
+base_library.zip. Findings are reported only as category and count; the
+matched personal data itself is never printed. Any parse failure of a
+recognised container fails the check.
+"""
+
+import io
+import marshal
+import re
+import struct
+import sys
+import zipfile
+import zlib
+from pathlib import Path
+
+# User names that belong to CI runners / system accounts, not to a person.
+NEUTRAL_USERS = {b"runner", b"runneradmin", b"shared", b"public",
+                 b"default", b"root", b"administrator"}
+
+PATTERNS = [
+    ("home_path", re.compile(rb"/Users/([^/\s'\"\\]+)/")),
+    ("home_path", re.compile(rb"/home/([^/\s'\"\\]+)/")),
+    ("home_path", re.compile(rb"[A-Za-z]:\\Users\\([^\\\s'\"]+)\\")),
+    ("email", re.compile(rb"[\w.+-]+@[\w-]+\.[\w.-]+")),
+]
+EMAIL_ALLOW = (b"@users.noreply.github.com", b"@example.invalid",
+               b"@example.com", b"@python.org")
+
+
+def scan(data, findings):
+    for category, pattern in PATTERNS:
+        for match in pattern.finditer(data):
+            if category == "home_path":
+                if match.group(1).lower() in NEUTRAL_USERS:
+                    continue
+            elif match.group(0).lower().endswith(EMAIL_ALLOW):
+                continue
+            findings[category] = findings.get(category, 0) + 1
+
+
+def scan_zip(data, findings, depth=0):
+    if depth > 4:
+        raise ValueError("zip nesting too deep")
+    with zipfile.ZipFile(io.BytesIO(data)) as archive:
+        for info in archive.infolist():
+            member = archive.read(info)
+            scan(member, findings)
+            if zipfile.is_zipfile(io.BytesIO(member)):
+                scan_zip(member, findings, depth + 1)
+            scan_pyz(member, findings)
+
+
+def scan_pyz(data, findings):
+    """Scan a PyInstaller PYZ archive; return True if it was one."""
+    if len(data) < 12 or data[:4] != b"PYZ\x00":
+        return False
+    toc_offset = struct.unpack("!i", data[8:12])[0]
+    toc = marshal.loads(data[toc_offset:])
+    for _name, (kind, offset, length) in toc:
+        entry = data[offset:offset + length]
+        if kind == 0:  # compressed module
+            entry = zlib.decompress(entry)
+        scan(entry, findings)
+    return True
+
+
+def scan_carchive(data, findings):
+    """Scan a PyInstaller CArchive (one-file executable); True if it was one."""
+    cookie_magic = b"MEI\x0c\x0b\x0a\x0b\x0e"
+    pos = data.rfind(cookie_magic)
+    if pos < 0:
+        return False
+    # Cookie: magic(8) pkg_len(4) toc_offset(4) toc_len(4) py_version(4)
+    # pylib_name(64), big-endian. Older cookies omit pylib_name.
+    pkg_len, toc_offset, toc_len = struct.unpack("!III", data[pos + 8:pos + 20])
+    start = len(data) - pkg_len
+    toc = data[start + toc_offset:start + toc_offset + toc_len]
+    offset = 0
+    while offset < len(toc):
+        entry_len, entry_pos, comp_len, _raw_len, flag, kind = struct.unpack(
+            "!IIiiBc", toc[offset:offset + 18])
+        name = toc[offset + 18:offset + entry_len].split(b"\x00")[0]
+        entry = data[start + entry_pos:start + entry_pos + comp_len]
+        if flag:
+            entry = zlib.decompress(entry)
+        scan(entry, findings)
+        if kind == b"z" or name.lower().endswith(b".pyz"):
+            if not scan_pyz(entry, findings):
+                raise ValueError("PYZ entry could not be parsed")
+        if zipfile.is_zipfile(io.BytesIO(entry)):
+            scan_zip(entry, findings)
+        offset += entry_len
+    return True
+
+
+def inspect(path):
+    findings = {}
+    files = [path] if path.is_file() else sorted(
+        p for p in path.rglob("*") if p.is_file())
+    if not files:
+        raise ValueError("no files to inspect")
+    for file in files:
+        data = file.read_bytes()
+        if zipfile.is_zipfile(io.BytesIO(data)):
+            scan_zip(data, findings)
+        elif file.suffix.lower() == '.zip':
+            raise ValueError(f'unparseable container: {file.name}')
+        elif file.suffix.lower() == '.pyz':
+            if not scan_pyz(data, findings):
+                raise ValueError(f'unparseable container: {file.name}')
+        else:
+            scan(data, findings)
+            scan_pyz(data, findings)
+            scan_carchive(data, findings)
+    return findings, len(files)
+
+
+def main(argv):
+    if len(argv) != 2:
+        print("usage: check_artifact.py <artifact path>", file=sys.stderr)
+        return 2
+    try:
+        findings, count = inspect(Path(argv[1]))
+    except Exception as error:  # parse failure must stop distribution
+        print(f"artifact check: FAILED (unparseable: {type(error).__name__})")
+        return 1
+    if findings:
+        summary = ", ".join(f"{k}={v}" for k, v in sorted(findings.items()))
+        print(f"artifact check: FAILED ({summary})")
+        return 1
+    print(f"artifact check: OK ({count} files)")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

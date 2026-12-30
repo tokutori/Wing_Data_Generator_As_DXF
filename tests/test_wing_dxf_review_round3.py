@@ -1,4 +1,4 @@
-"""Reproduction tests for the e62bff8 review (items 1-2).
+"""Reproduction tests for the the review review (items 1-2).
 
 Fictional teams/data only.  Item 1: a quoted CSV cell naming a DAT
 file with a comma must resolve to the same file for assignment
