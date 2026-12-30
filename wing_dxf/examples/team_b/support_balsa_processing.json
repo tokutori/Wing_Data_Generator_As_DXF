@@ -1,0 +1,22 @@
+{
+  "kind": "wing-dxf-support-balsa-processing-settings",
+  "schema_version": 1,
+  "processing": {
+    "balsa": {
+      "support_hole_margin_mm": 3.0,
+      "label_margin_mm": 1.0,
+      "stringer_offset_mm": 11.0,
+      "hole_diameter_mm": 3.2,
+      "plate_thickness_mm": 4.5,
+      "hole_color_aci": 1,
+      "label_color_aci": 2
+    },
+    "nesting": {
+      "emit": true,
+      "board_width_mm": 130.0,
+      "board_length_mm": 760.0,
+      "gap_mm": 7.0,
+      "triangle_quantity": 3
+    }
+  }
+}

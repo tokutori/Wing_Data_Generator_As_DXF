@@ -1,0 +1,158 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+  actions: read
+
+concurrency:
+  group: wingdxf-release
+  cancel-in-progress: false
+
+jobs:
+  version:
+    runs-on: ubuntu-24.04
+    outputs:
+      number: ${{ steps.version.outputs.number }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: version
+        run: |
+          number="$(python3 .github/release_version.py)"
+          echo "number=$number" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: version
+    name: ${{ matrix.target }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: windows-x64
+            runner: windows-2025
+            architecture: x64
+            artifact_name: wing-dxf-app-windows-x64
+            artifact: wing_dxf/results/app/windows-x64/dist/WingDXF.exe
+          - target: macos-arm64
+            runner: macos-latest
+            architecture: arm64
+            artifact_name: wing-dxf-app-macos-arm64
+            artifact: wing_dxf/results/app/macos-arm64/WingDXF-macos-arm64.zip
+    env:
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13.12'
+          architecture: ${{ matrix.architecture }}
+      - name: Set packaged version
+        env:
+          RELEASE_VERSION: ${{ needs.version.outputs.number }}
+        shell: bash
+        run: |
+          python -B - <<'PYTHON'
+          import os
+          from pathlib import Path
+          import wing_dxf
+          path = Path(wing_dxf.__file__)
+          text = path.read_text(encoding="utf-8")
+          previous = f"VERSION = {wing_dxf.VERSION!r}"
+          assert text.count(previous) == 1
+          path.write_text(text.replace(previous, "VERSION = " + repr(os.environ["RELEASE_VERSION"])), encoding="utf-8")
+          PYTHON
+          python -B -c "import wing_dxf, os; assert wing_dxf.VERSION == os.environ['RELEASE_VERSION']"
+      - name: Run WingDXF unit tests
+        timeout-minutes: 15
+        run: python -m unittest discover -s tests -p 'test_wing_dxf*.py'
+      - name: Install build dependency
+        run: python -m pip install -r wing_dxf/requirements-build.txt
+      - name: Build standalone app
+        run: python -m wing_dxf.build_app
+      - name: Verify frozen app with a CSV and JSON batch
+        timeout-minutes: 5
+        run: python -m wing_dxf.build_app --verify
+      - name: Archive macOS application
+        if: matrix.target == 'macos-arm64'
+        shell: bash
+        run: |
+          output="wing_dxf/results/app/macos-arm64"
+          app="$output/dist/翼DXF.app"
+          test "$(lipo -archs "$app/Contents/MacOS/翼DXF")" = arm64
+          codesign --verify --deep --strict "$app"
+          ditto -c -k --sequesterRsrc --keepParent "$app" "$output/WingDXF-macos-arm64.zip"
+      - name: Upload app
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ matrix.artifact_name }}
+          path: ${{ matrix.artifact }}
+          if-no-files-found: error
+
+  release:
+    name: Publish release
+    needs: [version, build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - name: Download built apps
+        run: |
+          gh run download "${{ github.run_id }}" -n wing-dxf-app-windows-x64 -D dl/win
+          gh run download "${{ github.run_id }}" -n wing-dxf-app-macos-arm64 -D dl/mac
+      - name: Collect release assets
+        run: |
+          mkdir -p assets
+          cp "$(find dl/win -name 'WingDXF.exe' -print -quit)" "assets/WingDXF-Windows-x64.exe"
+          cp "$(find dl/mac -name 'WingDXF-macos-arm64.zip' -print -quit)" "assets/WingDXF-macOS-arm64.zip"
+          test -s assets/WingDXF-Windows-x64.exe
+          test -s assets/WingDXF-macOS-arm64.zip
+          ls -l assets
+      - name: Write release notes
+        run: |
+          cat > notes.md <<'EOF'
+          翼データのCSV／JSONマスターを選び、補強用バルサ・三角バルサ・CNCリブのDXFをローカルに保存するアプリです。Pythonと画面表示に必要なライブラリを同梱しています。
+
+          - **Mac（Apple Silicon）**は ZIP を展開し、翼DXF.app をダブルクリックします。
+          - **Windows（x64）**は WingDXF-Windows-x64.exe をダブルクリックします。
+
+          「設定…」からチームIDと製作寸法を指定し、ルールJSONを書き出せます。「ルールJSONを編集…」で再編集できます。旧設定には項目の追加が必要です。[移行手順と追加項目](https://github.com/tokutori/Wing_Data_Generator_As_DXF/blob/main/TEAM_RULES.md)
+
+          文字線データは同梱していません。刻印が必要な場合は「設定… → 翼の二次構造」でローカル文字カタログを選択し、加工前に穴位置と文字を確認してください。
+
+          処理設定にデフォルト値はありません。処理設定JSON、変換要求JSON内のprocessing、または設定画面で指定してください。同梱の例示データは架空の値です。
+
+          「ファイルを追加…」「フォルダを追加…」で入力を選び、「一括生成…」から保存先を指定します。完了後に成功件数と処理時間を表示します。保存先に同名フォルダがある場合は別名で保存します。
+
+          Macのアプリ画面とWindows x64の自動試験で、合成サンプルの3種類のDXFを生成し、基準データと一致することを確認しました。[実行記録](__RUN_URL__)
+          EOF
+          sed -i "s|__RUN_URL__|$RUN_URL|" notes.md
+      - name: Create release
+        env:
+          RELEASE_VERSION: ${{ needs.version.outputs.number }}
+        run: |
+          tag="v$RELEASE_VERSION"
+          gh release create "$tag" \
+            assets/WingDXF-Windows-x64.exe \
+            assets/WingDXF-macOS-arm64.zip \
+            --target "$GITHUB_SHA" \
+            --title "$RELEASE_VERSION" \
+            --latest \
+            --notes-file notes.md
+          # Verify both assets were uploaded.
+          gh release view "$tag" --json assets --jq '.assets[] | select(.size > 0) | .name' > uploaded.txt
+          grep -Fxq 'WingDXF-Windows-x64.exe' uploaded.txt
+          grep -Fxq 'WingDXF-macOS-arm64.zip' uploaded.txt

@@ -1,0 +1,35 @@
+{
+  "case": "synthetic rib NACA 3418, 540 mm, no label catalog",
+  "python": "3.13.18",
+  "system": "Darwin",
+  "architecture": "arm64",
+  "command": "python3 -S -B -m wing_dxf wing_dxf/examples/sample-rib-07.csv wing_dxf/examples/team_b/processing.json --output <output>",
+  "source": "wing_dxf/examples/sample-rib-07.csv",
+  "source_sha256": "f166faee86f39a9ab00a7b4f42b09dd971c91f02bc21c6077c8744a09b9d779c",
+  "scope": "process startup to published and read-back verified DXFs and manifest",
+  "output_kinds": [
+    "補強用バルサ",
+    "三角バルサ",
+    "CNC"
+  ],
+  "runs": {
+    "prepared": {
+      "timings_seconds": [
+        0.19771670800400898,
+        0.18591416699928232,
+        0.18527187500149012,
+        0.18451579099928495,
+        0.18427937501110137
+      ],
+      "min_seconds": 0.18427937501110137,
+      "median_seconds": 0.18527187500149012,
+      "max_seconds": 0.19771670800400898
+    }
+  },
+  "all_runs_produced_identical_dxfs": true,
+  "output_sha256": {
+    "balsa": "de42a4add1a899e949f47aaff91442cbbaf77736aec992b277396292e2ecb9ef",
+    "triangle": "cb8ace86b72cd0faf8935102ae01c94ef91e898abd6b32aaf52e041c8f6f7523",
+    "cnc": "e214923f6a33984d501566e3d4baf8c937fa1f8e9e7c88f9bcaaf2c8d7a9a177"
+  }
+}

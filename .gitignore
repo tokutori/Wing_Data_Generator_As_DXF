@@ -1,0 +1,28 @@
+# Python
+__pycache__/
+*.py[cod]
+
+# Build and run outputs
+wing_dxf/results/
+results/
+build/
+dist/
+*.spec
+
+# Local aircraft data and generated geometry (never commit real dimensions)
+local/
+processing.local.json
+*.local.json
+settings.json
+*.dxf
+manifest.json
+
+# Editor / OS
+.DS_Store
+.idea/
+.vscode/
+
+# Private marking catalogs and previews (including old local copies)
+*.local.svg
+Tokutori-Rib-Marks*
+simplex_label_catalog.json

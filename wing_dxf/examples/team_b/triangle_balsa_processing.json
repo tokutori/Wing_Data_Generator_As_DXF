@@ -1,0 +1,22 @@
+{
+  "kind": "wing-dxf-triangle-balsa-processing-settings",
+  "schema_version": 1,
+  "processing": {
+    "balsa": {
+      "hole_diameter_mm": 3.2,
+      "triangle_offset_mm": 26.0,
+      "triangle_rectangle_width_mm": 8.0,
+      "triangle_rectangle_depth_mm": 10.0,
+      "triangle_upper_distance_mm": 112.0,
+      "triangle_lower_distance_mm": 68.0,
+      "triangle_shift_reference_mm": 8.0,
+      "triangle_hole_margin_mm": 3.6,
+      "triangle_min_hole_margin_mm": 1.8,
+      "triangle_upper_hole_shift_mm": 8.0,
+      "plate_thickness_mm": 4.5,
+      "label_catalog_path": null,
+      "hole_color_aci": 1,
+      "label_color_aci": 2
+    }
+  }
+}
