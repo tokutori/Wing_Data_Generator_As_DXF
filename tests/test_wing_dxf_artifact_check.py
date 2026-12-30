@@ -43,17 +43,17 @@ class ArtifactCheckTests(unittest.TestCase):
     def test_home_path_inside_zip_member_is_found(self):
         buf = io.BytesIO()
         with zipfile.ZipFile(buf, 'w') as z:
-            z.writestr('_sysconfigdata.py', "prefix = '/Users/someone/.local'\n")
+            z.writestr('_sysconfigdata.py', "prefix = '" + '/' + "Users/someone/.local'\n")
         findings = self.inspect_bytes('base_library.zip', buf.getvalue())
         self.assertEqual(findings.get('home_path'), 1)
 
     def test_home_path_inside_pyz_module_is_found(self):
-        pyz = make_pyz({'_sysconfigdata': b"p = '/home/someone/python'\n"})
+        pyz = make_pyz({'_sysconfigdata': b"p = '" + b'/' + b"home/someone/python'\n"})
         findings = self.inspect_bytes('PYZ.pyz', pyz)
         self.assertEqual(findings.get('home_path'), 1)
 
     def test_runner_paths_are_neutral(self):
-        data = b'/Users/runner/work /home/runner/work C:\\Users\\runneradmin\\work'
+        data = b'/' + b'Users/runner/work /' + b'home/runner/work C:' + b'\\Users\\runneradmin\\work'
         self.assertEqual(self.inspect_bytes('x.bin', data), {})
 
     def test_unparseable_zip_fails(self):

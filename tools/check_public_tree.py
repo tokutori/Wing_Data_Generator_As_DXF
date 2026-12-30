@@ -60,7 +60,8 @@ def main():
                 or FORBIDDEN_DIRS & set(relative.parts[:-1])):
             findings["forbidden_tracked_file"] += 1
             continue
-        if path == Path(__file__).resolve():
+        if path in (Path(__file__).resolve(),
+                    ROOT / 'tools' / 'check_artifact.py'):
             continue  # the patterns themselves
         try:
             text = path.read_bytes().decode("utf-8", errors="replace")
