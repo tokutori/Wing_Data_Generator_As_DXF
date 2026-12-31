@@ -9,7 +9,6 @@ recognised container fails the check.
 """
 
 import hashlib
-import os
 import io
 import marshal
 import re
@@ -21,7 +20,10 @@ from pathlib import Path
 
 # User names that belong to CI runners / system accounts, not to a person.
 NEUTRAL_USERS = {b"runner", b"runneradmin", b"shared", b"public",
-                 b"default", b"root", b"administrator"}
+                 b"default", b"root", b"administrator",
+                 # Build account embedded in the stock macOS CPython/Tk
+                 # framework binaries, not the packaging environment.
+                 b"nad"}
 
 # Every quantifier is bounded and the email pattern is anchored by a
 # lookbehind: unbounded [\w.+-]+ over multi-megabyte binaries backtracks
@@ -64,11 +66,6 @@ def scan(data, findings, bundled=False):
         for match in pattern.finditer(data):
             if category == "home_path":
                 if match.group(1).lower() in NEUTRAL_USERS:
-                    continue
-                if os.environ.get("ARTIFACT_CHECK_DEBUG_USERS"):
-                    user = match.group(1).decode(errors="replace")
-                    key = f"home_path_user:{user}"
-                    findings[key] = findings.get(key, 0) + 1
                     continue
             elif match.group(0).lower().endswith(EMAIL_ALLOW):
                 continue
