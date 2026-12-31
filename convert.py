@@ -1,0 +1,38 @@
+import io
+import json
+import os
+from pathlib import Path
+import zipfile
+from wing_dxf import export
+
+# One worker, one private in-memory filesystem, one writer. No native renameat2.
+def publish(source, target):
+    if os.path.lexists(target):
+        raise FileExistsError(target)
+    os.rename(source, target)
+
+export._rename_no_replace = publish
+
+def convert(selection):
+    diagnostics = []
+    files = [Path('/inputs') / name for name in json.loads(selection)]
+    dest, wings, errors = export.export_wings(
+        files, Path('/output'), diagnostics_out=diagnostics)
+    if errors or not dest:
+        messages = ['　'.join(str(e[k]) for k in ('input','rib','stage','message') if k in e)
+                    for e in errors]
+        raise ValueError(('\n'.join(messages) or '入力を確認してください。').replace('/inputs/',''))
+    data = io.BytesIO()
+    with zipfile.ZipFile(data, 'w', zipfile.ZIP_DEFLATED) as z:
+        for item in sorted(dest.rglob('*')):
+            if item.is_file():
+                z.write(item, item.relative_to(dest).as_posix())
+    notices = diagnostics[0]['notices'] if diagnostics else []
+    return data.getvalue(), len(wings), '\n'.join(map(str, notices))
+
+try:
+    archive, count, notices = convert(selection)
+    status_json = json.dumps(dict(count=count, notices=notices))
+except (OSError, ValueError, RuntimeError) as error:
+    status_json = json.dumps(dict(error=str(error) or '入力内容を確認してください。'))
+status_json
