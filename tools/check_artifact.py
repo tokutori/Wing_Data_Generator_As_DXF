@@ -16,6 +16,7 @@ executable, and uninspected required modules all fail the check.
 
 import hashlib
 import io
+import os
 import marshal
 import re
 import struct
@@ -217,16 +218,21 @@ def scan_pyz_bytes(data, findings, stats):
     if zlib_reader is None:
         _scan_pyz_manual(data, findings, stats)
         return
-    with tempfile.NamedTemporaryFile(suffix=".pyz") as handle:
+    # delete=False: on Windows a still-open temporary file cannot be
+    # reopened by the PyInstaller reader.
+    with tempfile.NamedTemporaryFile(suffix=".pyz", delete=False) as handle:
         handle.write(data)
-        handle.flush()
+        name = handle.name
+    try:
         try:
-            reader = zlib_reader(handle.name, 0)
+            reader = zlib_reader(name, 0)
         except Exception as error:
             stats["parse_failures"] += 1
             raise InspectionError(
                 f"PYZ archive unparseable ({type(error).__name__})")
         _scan_pyz_reader(reader, findings, stats)
+    finally:
+        os.unlink(name)
 
 
 def _cookie_plausible(data):
@@ -289,11 +295,12 @@ def scan_carchive_bytes(data, findings, stats, depth=0):
     carchive_reader, _zlib_reader = _pyinstaller_readers()
     if carchive_reader is None:
         return _scan_carchive_manual(data, findings, stats, depth)
-    with tempfile.NamedTemporaryFile(suffix=".bin") as handle:
+    with tempfile.NamedTemporaryFile(suffix=".bin", delete=False) as handle:
         handle.write(data)
-        handle.flush()
+        temp_name = handle.name
+    try:
         try:
-            reader = carchive_reader(handle.name)
+            reader = carchive_reader(temp_name)
         except Exception as error:
             stats["parse_failures"] += 1
             raise InspectionError(
@@ -320,6 +327,8 @@ def scan_carchive_bytes(data, findings, stats, depth=0):
                     f"CArchive entry could not be extracted ({type(error).__name__})")
             scan_bytes(payload, name, findings, stats, depth + 1)
         return pyz_seen
+    finally:
+        os.unlink(temp_name)
 
 
 def _is_executable(name, data):
