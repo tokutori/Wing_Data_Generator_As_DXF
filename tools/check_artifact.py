@@ -12,6 +12,10 @@ built the artifact); a strict built-in parser is the fallback.
 Findings are reported only as category and count; matched personal data
 itself is never printed. Parse failures, a missing embedded PYZ in an
 executable, and uninspected required modules all fail the check.
+Entries confirmed to hold compiled code (CArchive s/m/M entries, PYZ
+module/package entries, .pyc files) are inspected through their
+decoded code-object strings and fail the check if they cannot be
+restored; data entries and namespace packages are distinguished.
 """
 
 import hashlib
@@ -233,14 +237,37 @@ def _scan_marshalled_code(data, findings, stats):
     return True
 
 
-def _scan_module_payload(data, findings, stats):
-    """Scan a PYZ module: code-object strings, else plain bytes.
+def _scan_compiled_code(data, findings, stats):
+    """Scan an entry known to hold compiled code; fail if unreadable.
 
-    A marshalled code object is scanned through its decoded strings
-    only, so findings are not double-counted with the raw bytes.
+    CArchive script/module/package entries (typecodes s/m/M, including
+    the gui entry point), PYZ module/package entries, and .pyc files
+    are confirmed compiled code. If such an entry cannot be restored
+    as a code object, a plain byte scan must not let it pass: record
+    a parse failure and stop. Data entries and namespace packages
+    (no data blob) are handled elsewhere and never reach here.
     """
     if not _scan_marshalled_code(data, findings, stats):
+        stats["parse_failures"] += 1
+        raise InspectionError("compiled_code_unparseable")
+
+
+def _scan_module_payload(data, findings, stats, kind=0):
+    """Scan one PYZ entry according to its TOC kind.
+
+    Kind 0 (module) and 1 (package) hold marshalled code objects and
+    are inspected strictly through their decoded strings, so findings
+    are not double-counted with the raw bytes. Kind 2 is data and is
+    plain-scanned. Kind 3 (namespace package) has no data blob and is
+    skipped by the caller. Anything else is unparseable.
+    """
+    if kind in (0, 1):
+        _scan_compiled_code(data, findings, stats)
+    elif kind == 2:
         scan(data, findings)
+    else:
+        stats["parse_failures"] += 1
+        raise InspectionError("pyz_entry_kind_unknown")
 
 
 def _pyinstaller_readers():
@@ -269,7 +296,7 @@ def _scan_pyz_reader(reader, findings, stats):
         stats["modules"] += 1
         if name.startswith("_sysconfigdata"):
             stats["sysconfigdata_modules"] += 1
-        _scan_module_payload(data, findings, stats)
+        _scan_module_payload(data, findings, stats, kind)
 
 
 def _scan_pyz_manual(data, findings, stats):
@@ -298,7 +325,7 @@ def _scan_pyz_manual(data, findings, stats):
         stats["modules"] += 1
         if str(name).startswith("_sysconfigdata"):
             stats["sysconfigdata_modules"] += 1
-        _scan_module_payload(entry, findings, stats)
+        _scan_module_payload(entry, findings, stats, kind)
 
 
 def scan_pyz_bytes(data, findings, stats):
@@ -367,6 +394,12 @@ def _scan_carchive_manual(data, findings, stats, depth):
                 raise InspectionError("embedded_pyz_unparseable")
             scan_pyz_bytes(entry, findings, stats)
             pyz_seen += 1
+        elif kind in (b"s", b"m", b"M"):
+            # Script/module/package entries at the CArchive top level
+            # (including the gui entry point) are marshalled code
+            # objects: inspect decoded strings, never plain bytes.
+            stats["modules"] += 1
+            _scan_compiled_code(entry, findings, stats)
         else:
             scan_bytes(entry, name.decode("utf-8", "replace"),
                        findings, stats, depth + 1)
@@ -409,6 +442,12 @@ def scan_carchive_bytes(data, findings, stats, depth=0):
             except Exception as error:
                 stats["parse_failures"] += 1
                 raise InspectionError("carchive_entry_extract_failed")
+            if typecode in ("s", "m", "M"):
+                # Top-level script/module/package entries (including
+                # the gui entry point) are marshalled code objects.
+                stats["modules"] += 1
+                _scan_compiled_code(payload, findings, stats)
+                continue
             scan_bytes(payload, name, findings, stats, depth + 1)
         return pyz_seen
     finally:
@@ -509,12 +548,17 @@ def scan_bytes(data, name, findings, stats, depth=0):
         # plain-scanned below.
         stats["parse_failures"] += 1
         raise InspectionError("executable_no_carchive")
-    if lowered.endswith(".pyc") and len(data) > 16:
+    if lowered.endswith(".pyc"):
         # Compiled module (e.g. in base_library.zip): 16-byte header,
         # then a marshalled code object. Inspect its decoded strings
-        # instead of the raw bytes to avoid double-counting.
-        if _scan_marshalled_code(data[16:], findings, stats):
-            return
+        # instead of the raw bytes to avoid double-counting. A .pyc
+        # that cannot be restored is a parse failure, not a plain
+        # scan pass.
+        if len(data) <= 16:
+            stats["parse_failures"] += 1
+            raise InspectionError("compiled_code_unparseable")
+        _scan_compiled_code(data[16:], findings, stats)
+        return
     scan(data, findings)
 
 

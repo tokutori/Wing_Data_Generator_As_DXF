@@ -17,7 +17,7 @@ import check_artifact  # noqa: E402
 
 def make_pyz(modules):
     # modules: name -> payload, or name -> (kind, payload).
-    # kind 0 = module, 1 = package, 3 = namespace package.
+    # kind 0 = module, 1 = package, 2 = data, 3 = namespace package.
     body = bytearray(b'PYZ\x00' + b'\x00' * 8)
     toc = []
     for name, payload in modules.items():
@@ -32,6 +32,12 @@ def make_pyz(modules):
     body += marshal.dumps(toc)
     body[8:12] = struct.pack('!i', toc_offset)
     return bytes(body)
+
+
+def compiled(source, filename='fictional_mod.py'):
+    if isinstance(source, bytes):
+        source = source.decode()
+    return marshal.dumps(compile(source, filename, 'exec'))
 
 
 def make_carchive(entries):
@@ -78,7 +84,7 @@ class ArtifactCheckTests(unittest.TestCase):
         self.assertEqual(findings.get('home_path'), 1)
 
     def test_home_path_inside_pyz_module_is_found(self):
-        pyz = make_pyz({'_sysconfigdata': b"p = '" + b'/' + b"home/someone/python'\n"})
+        pyz = make_pyz({'_sysconfigdata': compiled("p = '" + '/' + "home/someone/python'\n")})
         findings = self.inspect_bytes('PYZ.pyz', pyz)
         self.assertEqual(findings.get('home_path'), 1)
 
@@ -94,9 +100,9 @@ class ArtifactCheckTests(unittest.TestCase):
         # Real-build equivalent: distribution ZIP -> .app executable ->
         # CArchive -> PYZ -> _sysconfigdata module with a home path.
         pyz = make_pyz({
-            '_sysconfigdata__darwin_darwin':
-                b"p = '" + b'/' + b"Users/fictional-builder/.local/python'\n",
-            'wing_dxf.gui': b'x = 1\n',
+            '_sysconfigdata__darwin_darwin': compiled(
+                "p = '" + '/' + "Users/fictional-builder/.local/python'\n"),
+            'wing_dxf.gui': compiled('x = 1\n'),
         })
         exe = make_carchive({'PYZ.pyz': ('z', pyz)})
         buf = io.BytesIO()
@@ -114,8 +120,10 @@ class ArtifactCheckTests(unittest.TestCase):
 
     def test_embedded_email_in_pyz_package_is_found(self):
         pyz = make_pyz({
-            'some_package': (1, b"contact = 'fictional-person@" + b"fictional-mail.invalid-domain.com'\n"),
-            'some_package.sub': b'x = 1\n',
+            'some_package': (1, compiled(
+                "contact = 'fictional-person@"
+                + "fictional-mail.invalid-domain.com'\n")),
+            'some_package.sub': compiled('x = 1\n'),
             'namespace_pkg': (3, b''),
         })
         findings = self.inspect_bytes('PYZ.pyz', pyz)
@@ -158,8 +166,8 @@ class ArtifactCheckTests(unittest.TestCase):
 
     def test_spaced_user_name_in_pyz_sysconfigdata_is_found(self):
         pyz = make_pyz({
-            '_sysconfigdata__darwin_darwin':
-                b"p = '" + b'/' + b"Users/Fictional Builder/.local'\n",
+            '_sysconfigdata__darwin_darwin': compiled(
+                "p = '" + '/' + "Users/Fictional Builder/.local'\n"),
         })
         findings = self.inspect_bytes('PYZ.pyz', pyz)
         self.assertEqual(findings.get('home_path'), 1)
@@ -176,7 +184,7 @@ class ArtifactCheckTests(unittest.TestCase):
             self.assertNotIn('fictional', cleaned)
 
     def test_appledouble_is_not_an_executable(self):
-        pyz = make_pyz({'wing_dxf.gui': b'x = 1\n'})
+        pyz = make_pyz({'wing_dxf.gui': compiled('x = 1\n')})
         exe = make_carchive({'PYZ.pyz': ('z', pyz)})
         buf = io.BytesIO()
         with zipfile.ZipFile(buf, 'w') as z:
@@ -290,6 +298,80 @@ class ArtifactCheckTests(unittest.TestCase):
         pyz = make_pyz({'fictional_mod': payload})
         findings = self.inspect_bytes('PYZ.pyz', pyz)
         self.assertEqual(findings.get('home_path'), 1)
+
+    def test_carchive_top_level_code_entries_are_found(self):
+        # CArchive s/m/M entries (including the gui entry point) hold
+        # marshalled code objects, like PYZ modules.
+        source = (
+            "contact = 'fictional-person@" + "fictional-mail.com'\n"
+            "def helper():\n"
+            "    return '" + '/' + "Users/fictional-builder/.local'\n")
+        for typecode, name in (('s', 'gui'), ('m', 'fictional_mod'),
+                               ('M', 'fictional_pkg')):
+            exe = make_carchive({
+                name: (typecode, compiled(source)),
+                'PYZ.pyz': ('z', make_pyz(
+                    {'wing_dxf.gui': compiled('x = 1\n')})),
+            })
+            with tempfile.TemporaryDirectory() as tmp:
+                path = Path(tmp) / 'WingDXF.exe'
+                path.write_bytes(exe)
+                findings, stats = check_artifact.inspect(
+                    path, require_frozen=True)
+            self.assertEqual(findings.get('email'), 1, typecode)
+            self.assertEqual(findings.get('home_path'), 1, typecode)
+            self.assertGreaterEqual(stats['code_objects'], 2, typecode)
+
+    def test_carchive_code_filename_is_found(self):
+        exe = make_carchive({
+            'gui': ('s', compiled(
+                'x = 1\n', '/' + 'Users/fictional-builder/gui.py')),
+            'PYZ.pyz': ('z', make_pyz(
+                {'wing_dxf.gui': compiled('x = 1\n')})),
+        })
+        findings = self.inspect_bytes('WingDXF.exe', exe)
+        self.assertEqual(findings.get('home_path'), 1)
+
+    def test_unparseable_carchive_code_entry_fails(self):
+        for typecode in ('s', 'm', 'M'):
+            exe = make_carchive({
+                'gui': (typecode, b'not a marshalled code object'),
+                'PYZ.pyz': ('z', make_pyz(
+                    {'wing_dxf.gui': compiled('x = 1\n')})),
+            })
+            with self.assertRaises(
+                    check_artifact.InspectionError, msg=typecode):
+                self.inspect_bytes('WingDXF.exe', exe)
+
+    def test_unparseable_pyz_code_entry_fails(self):
+        for kind in (0, 1):
+            pyz = make_pyz({'fictional_mod': (kind, b'not marshalled')})
+            with self.assertRaises(
+                    check_artifact.InspectionError, msg=str(kind)):
+                self.inspect_bytes('PYZ.pyz', pyz)
+
+    def test_pyz_data_and_namespace_entries_are_distinguished(self):
+        # Data entries are plain-scanned; namespace packages have no
+        # data blob. Neither is forced through code restoration.
+        pyz = make_pyz({
+            'fictional_data': (2, b"contact = 'fictional-person@"
+                               + b"fictional-mail.com'\n"),
+            'namespace_pkg': (3, b''),
+            'clean_mod': compiled('x = 1\n'),
+        })
+        findings = self.inspect_bytes('PYZ.pyz', pyz)
+        self.assertEqual(findings.get('email'), 1)
+
+    def test_unparseable_pyc_fails(self):
+        with self.assertRaises(check_artifact.InspectionError):
+            self.inspect_bytes('fictional_mod.pyc',
+                               b'\x00' * 16 + b'not marshalled')
+
+    def test_compiled_pyc_constants_are_found(self):
+        payload = b'\x00' * 16 + compiled(
+            "contact = 'fictional-person@" + "fictional-mail.com'\n")
+        findings = self.inspect_bytes('fictional_mod.pyc', payload)
+        self.assertEqual(findings.get('email'), 1)
 
     def test_failure_log_has_code_only(self):
         with tempfile.TemporaryDirectory() as tmp:
