@@ -29,8 +29,8 @@ NEUTRAL_USERS = {b"runner", b"runneradmin", b"shared", b"public",
 # did not finish). The TLD list keeps code strings such as
 # "z@D.setdefault" from counting as an email address.
 PATTERNS = [
-    ("home_path", re.compile(rb"/Users/([^/\s'\"\\]{1,64})/")),
-    ("home_path", re.compile(rb"/home/([^/\s'\"\\]{1,64})/")),
+    ("home_path", re.compile(rb"(?<![A-Za-z0-9_.-])/Users/([^/\s'\"\\]{1,64})/")),
+    ("home_path", re.compile(rb"(?<![A-Za-z0-9_.-])/home/([^/\s'\"\\]{1,64})/")),
     ("home_path", re.compile(rb"[A-Za-z]:\\Users\\([^\\\s'\"]{1,64})\\")),
     ("email", re.compile(
         rb"(?<![A-Za-z0-9._%+\-])[A-Za-z0-9._%+\-]{1,64}"
