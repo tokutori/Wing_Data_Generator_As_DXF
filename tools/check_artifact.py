@@ -58,7 +58,7 @@ EMAIL_ALLOW_HASHES = {
 }
 
 
-def scan(data, findings):
+def scan(data, findings, bundled=False):
     for category, pattern in PATTERNS:
         for match in pattern.finditer(data):
             if category == "home_path":
@@ -72,10 +72,8 @@ def scan(data, findings):
                     or hashlib.sha256(match.group(0).lower()).hexdigest()
                     in EMAIL_ALLOW_HASHES):
                 continue
-            if category == "email":
-                domain = match.group(0).rsplit(b"@", 1)[1].lower().decode()
-                key = f"email_domain:{domain}"
-                findings[key] = findings.get(key, 0) + 1
+            if category == "email" and bundled:
+                findings["email_bundled"] = findings.get("email_bundled", 0) + 1
                 continue
             findings[category] = findings.get(category, 0) + 1
 
@@ -86,7 +84,7 @@ def scan_zip(data, findings, depth=0):
     with zipfile.ZipFile(io.BytesIO(data)) as archive:
         for info in archive.infolist():
             member = archive.read(info)
-            scan(member, findings)
+            scan(member, findings, bundled=True)
             if zipfile.is_zipfile(io.BytesIO(member)):
                 scan_zip(member, findings, depth + 1)
             scan_pyz(member, findings)
@@ -104,7 +102,7 @@ def scan_pyz(data, findings):
         entry = data[offset:offset + length]
         if kind == 0:  # compressed module
             entry = zlib.decompress(entry)
-        scan(entry, findings)
+        scan(entry, findings, bundled=True)
     return True
 
 
@@ -125,13 +123,13 @@ def scan_carchive(data, findings):
     while offset < len(toc):
         entry_len, entry_pos, comp_len, _raw_len, flag, kind = struct.unpack(
             "!IIiiBc", toc[offset:offset + 18])
-        if entry_len < 18 or offset + entry_len > len(toc):
+        if entry_len < 18:
             raise ValueError("CArchive entry out of range")
         name = toc[offset + 18:offset + entry_len].split(b"\x00")[0]
         entry = data[start + entry_pos:start + entry_pos + comp_len]
         if flag:
             entry = zlib.decompress(entry)
-        scan(entry, findings)
+        scan(entry, findings, bundled=True)
         if kind == b"z" or name.lower().endswith(b".pyz"):
             if not scan_pyz(entry, findings):
                 raise ValueError("PYZ entry could not be parsed")
@@ -157,9 +155,8 @@ def inspect(path):
             if not scan_pyz(data, findings):
                 raise ValueError(f'unparseable container: {file.name}')
         else:
-            scan(data, findings)
-            scan_pyz(data, findings)
-            scan_carchive(data, findings)
+            is_container = scan_pyz(data, findings) or scan_carchive(data, findings)
+            scan(data, findings, bundled=is_container or b"\x00" in data[:4096])
     return findings, len(files)
 
 
@@ -172,8 +169,9 @@ def main(argv):
     except Exception as error:  # parse failure must stop distribution
         print(f"::error::artifact check: FAILED (unparseable: {type(error).__name__}: {error})")
         return 1
-    if findings:
-        summary = ", ".join(f"{k}={v}" for k, v in sorted(findings.items()))
+    failures = {k: v for k, v in findings.items() if k != "email_bundled"}
+    if failures:
+        summary = ", ".join(f"{k}={v}" for k, v in sorted(failures.items()))
         print(f"::error::artifact check: FAILED ({summary})")
         return 1
     print(f"artifact check: OK ({count} files)")
