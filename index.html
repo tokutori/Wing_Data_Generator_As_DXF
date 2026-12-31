@@ -7,13 +7,13 @@
 <link rel="stylesheet" href="style.css">
 <link rel="icon" href="mark.svg">
 <script defer src="runtime/fflate.js"></script>
-<script defer src="app.js"></script>
+<script defer src="app.js?v=2"></script>
 <header><strong><img src="mark.svg" width="42" alt="">翼DXF</strong><nav>
 <a href="https://github.com/tokutori/Wing_Data_Generator_As_DXF/blob/main/wing_dxf/INPUT_SPEC.md">入力仕様 ↗</a>
 <a href="https://github.com/tokutori/Wing_Data_Generator_As_DXF/blob/main/TEAM_RULES.md">チーム設定 ↗</a></nav></header>
 <main>
 <div class="heading"><div><small>WING DXF &nbsp; / &nbsp; WEB &nbsp; 0.6.2</small>
-<h1>翼リブのDXF生成</h1></div><p>ブラウザ内で処理します。入力ファイルは外部に送信しません。</p></div>
+<h1>翼リブのDXF生成</h1></div></div>
 <div class="grid">
 <section>
 <h2><b>01</b> 入力ファイル</h2>
@@ -28,10 +28,7 @@
 </div>
 <div class="row"><button id="sample" class="link">合成サンプルを読み込む</button><button id="clear" class="link" disabled>クリア</button></div>
 <div id="list"></div>
-<p id="hint" hidden>チェックを外したファイルは参照専用です。CSVに紐づくDATは参照専用にしてください。</p>
-<p>形状データと処理設定JSONを一緒に選びます。設定を含む変換要求JSONは単独で使えます。</p>
 <button id="run" disabled>DXFを生成する　→</button>
-<p id="size">初回実行時に変換エンジン（約14 MB）を読み込みます。</p>
 </section>
 <section>
 <h2><b>02</b> 生成結果</h2>

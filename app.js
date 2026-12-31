@@ -39,7 +39,6 @@ function refresh(){
     label.append(box,' '+item.path);row.append(label,del);$('list').append(row);
   }
   $('clear').disabled=!inputs.size;
-  $('hint').hidden=!inputs.size;
   reset();
 }
 function add(files,isSample=false){
