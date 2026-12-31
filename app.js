@@ -2,7 +2,16 @@
 const $ = id=>document.getElementById(id);
 const inputs=new Map();
 let worker, drawings, sample=false;
+function panel(output){
+  document.querySelector('main').dataset.panel=output?'output':'input';
+  $('showInput').setAttribute('aria-pressed',String(!output));
+  $('showOutput').setAttribute('aria-pressed',String(output));
+}
+$('showInput').onclick=()=>panel(false);
+$('showOutput').onclick=()=>panel(true);
 function status(text,error=false){
+  $('mobileStatus').textContent=(error||worker)?text:'';
+  $('mobileStatus').classList.toggle('error',error);
   $('status').textContent=text;
   $('status').classList.toggle('error',error);
 }
@@ -11,6 +20,7 @@ function release(id){
   $(id).removeAttribute('href');
 }
 function reset(){
+  panel(false);
   worker?.terminate();
   worker=null;
   drawings=null;
@@ -88,7 +98,13 @@ $('run').onclick=()=>{
     if(data.error){status(data.error,true);return}
     try{
       drawings=fflate.unzipSync(data.zip,{filter:e=>/\.dxf$/i.test(e.name)});
-      const names=Object.keys(drawings);
+      // Classify by output folder, not by substrings in a part or nesting filename.
+      const order=['マスターDXF','三角バルサ','補強用バルサ','板取り','CNC'];
+      function rank(name){
+        const index=order.indexOf(name.split('/')[0]);
+        return index<0?order.length:index;
+      }
+      const names=Object.keys(drawings).sort((a,b)=>rank(a)-rank(b));
       if(!names.length) throw Error();
       for(const name of names)$('parts').add(new Option(name,name));
       $('all').href=URL.createObjectURL(new Blob([data.zip],{type:'application/zip'}));
@@ -96,10 +112,11 @@ $('run').onclick=()=>{
       const source=saved?(data.applied?'デフォルト設定を適用':'個別の設定を優先'):'';
       status(data.count+'リブ・'+names.length+'件のDXFを生成しました。'+source);
       if(data.notices){
-        $('messages').hidden=false;$('messages').open=true;
+        $('messages').hidden=false;$('messages').open=false;
         $('messages').querySelector('pre').textContent=data.notices;
       }
       selectDrawing();
+      panel(true);
     }catch{reset();status('生成物を読み取れませんでした。',true)}
   };
   job.postMessage({files:[...inputs.values()],settings:saved});
