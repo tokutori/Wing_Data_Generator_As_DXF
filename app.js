@@ -35,7 +35,7 @@ function reset(){
   $('caption').textContent='生成すると、ここに図面が表示されます';
   $('unit').textContent='';
   $('run').textContent='DXFを生成する　→';
-  $('editSettings').disabled=!!registration;
+  $('editSettings').disabled=!!registration||$('sample').disabled;
   $('run').disabled=!!registration||![...inputs.values()].some(x=>x.active);
   status(inputs.size?'入力内容を確認して生成してください。':'入力ファイルを選択してください。');
 }
@@ -81,12 +81,16 @@ $('drop').ondrop=e=>{e.preventDefault();$('drop').classList.remove('over');add(e
 $('sample').onclick=async()=>{
   if(inputs.size&&!sample&&!confirm('現在の入力と生成結果をクリアしてサンプルに切り替えますか？'))return;
   $('sample').disabled=true;
+  $('editSettings').disabled=$('editDrawing').disabled=true;
   try{
     const response=await fetch('example.json');
     if(!response.ok)throw Error();
     add([new File([await response.blob()],'example.json')],true);
   }catch{status('サンプルを読み込めませんでした。',true)}
-  finally{$('sample').disabled=false}
+  finally{
+    $('sample').disabled=$('editDrawing').disabled=false;
+    $('editSettings').disabled=!!registration||!!worker;
+  }
 };
 $('run').onclick=()=>{
   if(worker){reset();status('処理を中止しました。');return}
@@ -262,7 +266,8 @@ function showSetting(message='',error=false){
   $('registered').textContent=message?label+'　'+message:label;
   $('registered').classList.toggle('error',error);
   $('register').textContent=saved?'変更':'JSONを登録';
-  $('editSettings').disabled=$('register').disabled=!!registration;
+  $('register').disabled=!!registration;
+  $('editSettings').disabled=!!registration||!!worker||$('sample').disabled;
   $('forget').hidden=!saved;
   $('forget').disabled=!!registration;
 }
