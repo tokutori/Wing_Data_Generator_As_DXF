@@ -4,11 +4,11 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; connect-src 'self'; worker-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
 <title>翼データ自動生成ソフト</title>
-<script src="theme.js"></script>
-<link rel="stylesheet" href="style.css?v=9">
+<script src="theme.js?v=2"></script>
+<link rel="stylesheet" href="style.css?v=10">
 <link rel="icon" href="mark.svg">
 <script defer src="runtime/fflate.js"></script>
-<script defer src="app.js?v=4"></script>
+<script defer src="app.js?v=5"></script>
 <header><h1><img src="mark.svg" width="42" alt="">翼データ自動生成ソフト</h1><nav>
 <a href="https://github.com/tokutori/Wing_Data_Generator_As_DXF/blob/main/wing_dxf/INPUT_SPEC.md">入力仕様 ↗</a>
 <a href="https://github.com/tokutori/Wing_Data_Generator_As_DXF/blob/main/TEAM_RULES.md">チーム設定 ↗</a></nav>
@@ -24,8 +24,8 @@
 <button id="showOutput" aria-pressed="false">生成結果</button>
 </div>
 <div class="grid">
-<section>
-<h2><b>01</b> 入力ファイル</h2>
+<section class="controls">
+<h2>入力ファイル <output id="count">0 件</output></h2>
 <div class="defaults">
 <div class="row"><strong>デフォルト設定JSON</strong>
 <div><button id="register">JSONを登録</button> <button id="forget" hidden>解除</button></div></div>
@@ -42,24 +42,35 @@
 <input id="dir" type="file" multiple webkitdirectory hidden>
 </div>
 <div class="row"><button id="sample" class="link">合成サンプルを読み込む</button><button id="clear" class="link" disabled>クリア</button></div>
-<div id="list"></div>
+<div id="list" aria-label="選択ファイル"></div>
 <button id="run" disabled>DXFを生成する　→</button>
 <div id="mobileStatus" role="status"></div>
 </section>
-<section>
-<h2><b>02</b> 生成結果</h2>
+<section class="workspace">
+<div class="bar">
+<h2>図面</h2>
+<div class="picker">
+<button id="prev" aria-label="前の図面" disabled>‹</button>
+<select id="parts" aria-label="プレビューする図面" disabled></select>
+<button id="next" aria-label="次の図面" disabled>›</button>
+</div>
+<div class="zoom">
+<button id="less" aria-label="縮小" disabled>−</button>
+<output id="scale">100%</output>
+<button id="more" aria-label="拡大" disabled>＋</button>
+<button id="fit" disabled>全体表示</button>
+</div>
+</div>
 <div class="blueprint">
-<div class="row"><span>＋ &nbsp; DXF PREVIEW</span><span id="unit">＋</span></div>
-<svg id="preview" viewBox="0 0 550 150" role="img" aria-label="図面プレビュー"></svg>
+<svg id="preview" viewBox="0 0 550 150" role="img" aria-label="図面プレビュー" tabindex="0"></svg>
 <div id="caption">生成すると、ここに図面が表示されます</div>
+<span id="unit"></span>
+</div>
+<div id="results" class="row" hidden>
+<span>加工前にCADで寸法・輪郭・穴位置を確認してください。</span>
+<a id="one" download>このDXFを保存 ↓</a><a id="all" download="WingDXF.zip">一括保存（ZIP）↓</a>
 </div>
 <div id="status" role="status">入力ファイルを選択してください。</div>
-<div id="results" hidden>
-<label for="parts">プレビューする図面</label>
-<select id="parts"></select>
-<div class="row"><a id="one" download>このDXFを保存 ↓</a><a id="all" download="WingDXF.zip">一括保存（ZIP）↓</a></div>
-<p>プレビューは確認用です。加工前にCADで寸法・輪郭・穴位置を確認してください。</p>
-</div>
 <details id="messages" hidden><summary>処理メッセージ</summary><pre></pre></details>
 </section>
 </div>
@@ -68,6 +79,7 @@
 <div class="tips" id="tips" popover="auto" role="region" aria-labelledby="tips-title">
 <div class="row"><strong id="tips-title">初めて使う場合・入力のヒント</strong><button popovertarget="tips" popovertargetaction="hide" aria-label="ヒントを閉じる">×</button></div>
 <p>「合成サンプルを読み込む」→「DXFを生成する」で試せます。例は架空の寸法で、刻印用の文字線を含みません。<a href="example.json" download>サンプルJSONを保存</a></p>
+<p>図面は＋／−またはホイールで拡大縮小できます。拡大後はドラッグか矢印キーで移動し、「全体表示」で元に戻せます。</p>
 <p>CSVでサブフォルダ内のDATを参照する場合は、相対パスを保つため「フォルダを選択」を使います。入力専用フォルダを用意してください。処理設定や寸法は自チームで指定し、異なるチームのデータは混ぜないでください。</p>
 <p>登録した処理設定JSONのコピーはこのブラウザのサイトデータに保存されます。同じサイト（tokutori.github.io）内で共有されるため、共用端末では解除してください。元ファイルを更新したら再登録してください。個別の処理設定や変換要求の埋め込み設定がある場合はそちらを優先します。</p>
 <p>PC版の保存設定やローカル文字カタログは自動で読み込みません。入力を変更すると結果が消えるため、先に保存してください。大きなデータは端末のメモリにより処理できない場合があります。</p>

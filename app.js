@@ -26,11 +26,14 @@ function reset(){
   drawings=null;
   $('results').hidden=$('messages').hidden=true;
   $('messages').querySelector('pre').textContent='';
-  $('parts').replaceChildren();
+  $('parts').replaceChildren(new Option('図面がありません',''));
+  $('prev').disabled=$('next').disabled=$('parts').disabled=true;
+  $('count').textContent=inputs.size+' 件';
+  home=null;fitView();
   release('one');release('all');
   $('preview').replaceChildren();
   $('caption').textContent='生成すると、ここに図面が表示されます';
-  $('unit').textContent='＋';
+  $('unit').textContent='';
   $('run').textContent='DXFを生成する　→';
   $('run').disabled=!!registration||![...inputs.values()].some(x=>x.active);
   status(inputs.size?'入力内容を確認して生成してください。':'入力ファイルを選択してください。');
@@ -106,6 +109,8 @@ $('run').onclick=()=>{
       }
       const names=Object.keys(drawings).sort((a,b)=>rank(a)-rank(b));
       if(!names.length) throw Error();
+      $('parts').replaceChildren();
+      $('parts').disabled=false;
       for(const name of names)$('parts').add(new Option(name,name));
       $('all').href=URL.createObjectURL(new Blob([data.zip],{type:'application/zip'}));
       $('results').hidden=false;
@@ -122,14 +127,82 @@ $('run').onclick=()=>{
   job.postMessage({files:[...inputs.values()],settings:saved});
 };
 $('parts').onchange=selectDrawing;
+// Only the viewport changes. The original DXF bytes remain untouched.
+const canvas=$('preview');
+let home=null, factor=1, panX=0, panY=0, drag=null;
+function viewport(){
+  $('scale').textContent=Math.round(100*factor)+'%';
+  $('less').disabled=$('fit').disabled=!home||factor===1;
+  $('more').disabled=!home||factor>=16;
+  canvas.classList.toggle('movable',factor>1);
+  if(!home)return;
+  const [x,y,w,h]=home, a=w*(1-1/factor)/2, b=h*(1-1/factor)/2;
+  panX=Math.max(-a,Math.min(a,panX));
+  panY=Math.max(-b,Math.min(b,panY));
+  canvas.setAttribute('viewBox',[x+a+panX,y+b+panY,w/factor,h/factor].join(' '));
+}
+function fitView(){
+  factor=1;panX=panY=0;drag=null;viewport();
+}
+function zoom(multiplier,event){
+  if(!home)return;
+  const next=Math.max(1,Math.min(16,factor*multiplier));
+  if(event){
+    const pos=new DOMPoint(event.clientX,event.clientY).matrixTransform(canvas.getScreenCTM().inverse());
+    panX+=(pos.x-home[0]-home[2]/2-panX)*(1-factor/next);
+    panY+=(pos.y-home[1]-home[3]/2-panY)*(1-factor/next);
+  }
+  factor=next;viewport();
+}
+$('fit').onclick=fitView;
+$('more').onclick=()=>zoom(1.5);
+$('less').onclick=()=>zoom(1/1.5);
+canvas.onwheel=e=>{
+  if(!home||e.ctrlKey||e.metaKey)return;
+  e.preventDefault();zoom(Math.exp(-Math.sign(e.deltaY)*.18),e);
+};
+canvas.onpointerdown=e=>{
+  if(factor<=1||!e.isPrimary||e.button!==0)return;
+  canvas.setPointerCapture(e.pointerId);
+  drag={id:e.pointerId,x:e.clientX,y:e.clientY};
+};
+canvas.onpointermove=e=>{
+  if(drag?.id!==e.pointerId)return;
+  const ratio=canvas.getScreenCTM().a;
+  panX+=(drag.x-e.clientX)/ratio;panY+=(drag.y-e.clientY)/ratio;
+  drag.x=e.clientX;drag.y=e.clientY;viewport();
+};
+canvas.onlostpointercapture=()=>{drag=null};
+canvas.onkeydown=e=>{
+  if(!home||e.ctrlKey||e.metaKey||e.altKey)return;
+  const delta={ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,-1],ArrowDown:[0,1]}[e.key];
+  if(delta){
+    const step=40/canvas.getScreenCTM().a;
+    panX+=delta[0]*step;panY+=delta[1]*step;viewport();
+  }else if(e.key==='+'||e.key==='=')zoom(1.5);
+  else if(e.key==='-')zoom(1/1.5);
+  else if(e.key==='0')fitView();
+  else return;
+  e.preventDefault();
+};
+function stepDrawing(step){
+  const menu=$('parts'), i=menu.selectedIndex+step;
+  if(i>=0&&i<menu.options.length){menu.selectedIndex=i;selectDrawing()}
+}
+$('prev').onclick=()=>stepDrawing(-1);
+$('next').onclick=()=>stepDrawing(1);
+
 function selectDrawing(){
+  home=null;fitView();
+  $('prev').disabled=$('parts').selectedIndex===0;
+  $('next').disabled=$('parts').selectedIndex===$('parts').options.length-1;
   const name=$('parts').value, bytes=drawings[name];
   release('one');
   $('one').href=URL.createObjectURL(new Blob([bytes],{type:'application/dxf'}));
   $('one').download=name.split('/').pop();
   $('preview').replaceChildren();
   $('caption').textContent=name;
-  $('unit').textContent='＋';
+  $('unit').textContent='';
   try{draw(new TextDecoder().decode(bytes))}
   catch{$('preview').replaceChildren();$('caption').textContent='この図面はプレビューできません。DXFを保存して確認してください。'}
 }
@@ -171,7 +244,7 @@ function draw(text){
   }
   const w=maxX-minX,h=maxY-minY,p=Math.max(w,h)*.05;
   if(!(p>0))throw Error();
-  svg.setAttribute('viewBox',[minX-p,minY-p,w+2*p,h+2*p].join(' '));
+  home=[minX-p,minY-p,w+2*p,h+2*p];fitView();
   const units=a.indexOf('$INSUNITS');
   if(units>0&&a[units+2]==='4')$('unit').textContent='mm';
 }
