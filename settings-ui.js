@@ -300,8 +300,8 @@ async function openEditor(folder){
   if(saved)option('登録済み ／ '+saved.name,{kind:'default',data:JSON.parse(saved.text)});
   if(!inputs.size){
     try{
-      const data=await (await fetch('example.json')).json();
-      option('合成例で試す ／ NACA 3418',{kind:'demo',data});
+      const data=await (await fetch('example.json?v=4412')).json();
+      option('合成例で試す ／ '+data.ribs[0].airfoil.name,{kind:'demo',data});
     }catch{/* Keep manual entry available offline. */}
   }
   option('新規チーム設定',{kind:'new',data:{kind:unified,schema_version:1,processing:{}}});

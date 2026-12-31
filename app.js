@@ -83,7 +83,7 @@ $('sample').onclick=async()=>{
   $('sample').disabled=true;
   $('editSettings').disabled=$('editDrawing').disabled=true;
   try{
-    const response=await fetch('example.json');
+    const response=await fetch('example.json?v=4412');
     if(!response.ok)throw Error();
     add([new File([await response.blob()],'example.json')],true);
   }catch{status('サンプルを読み込めませんでした。',true)}

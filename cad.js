@@ -107,11 +107,11 @@ const cad=(()=>{
       }else{
         const chord=p.design.default_chord_mm;
         if(!chord)return error('「マスター生成」でdat直接入力の翼弦長を指定してください。');
-        try{example??=await (await fetch('example.json')).json()}
+        try{example??=await (await fetch('example.json?v=4412')).json()}
         catch{if(revision===id)error('合成翼型を読み込めません。');return}
         if(revision!==id)return;
         rib={airfoil:example.ribs[0].airfoil,chord_mm:chord};
-        $('cadInfo').textContent='設定確認用の合成翼型 ／ NACA 3418 ／ 翼弦 '+chord+' mm';
+        $('cadInfo').textContent='設定確認用の合成翼型 ／ '+rib.airfoil.name+' ／ 翼弦 '+chord+' mm';
       }
       if(!geometry)error('作図中…');
       pending={id:revision,params:{rib,processing:p,view:key==='balsa'?part.value:key}};
