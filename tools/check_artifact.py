@@ -8,6 +8,7 @@ matched personal data itself is never printed. Any parse failure of a
 recognised container fails the check.
 """
 
+import hashlib
 import io
 import marshal
 import re
@@ -39,6 +40,22 @@ PATTERNS = [
 ]
 EMAIL_ALLOW = (b"@users.noreply.github.com", b"@example.invalid",
                b"@example.com", b"@python.org")
+# Domains of third-party addresses embedded in the bundled CPython /
+# OpenSSL / Tcl-Tk binaries (contributor and project addresses, not
+# build-environment data). Personal-mail domains are not allowlisted
+# by domain; the exact third-party addresses shipped in stock CPython
+# are allowlisted by SHA-256 hash so no address is stored or printed.
+EMAIL_ALLOW_DOMAINS = {
+    b"acm.org", b"egenix.com", b"five-d.com", b"gustaebel.de",
+    b"iit.demokritos.gr", b"lemburg.com", b"lfw.org",
+    b"nightshade.la.mastaler.com", b"openssl.org", b"pitrou.net",
+    b"skippinet.com.au", b"sprymix.com", b"sweetapp.com",
+    b"users.sourceforge.net", b"www.bogus.net", b"zen.co.uk",
+}
+EMAIL_ALLOW_HASHES = {
+    "62c7b1d40e2a2b8250d4669ed0546bf4fc666185685fa644b4302f2084edd89b",
+    "92efe35f454c518456042c90a1d4609da8741581469d4bc92c4f34648cbdbeba",
+}
 
 
 def scan(data, findings):
@@ -48,6 +65,12 @@ def scan(data, findings):
                 if match.group(1).lower() in NEUTRAL_USERS:
                     continue
             elif match.group(0).lower().endswith(EMAIL_ALLOW):
+                continue
+            elif category == "email" and (
+                    match.group(0).rsplit(b"@", 1)[1].lower()
+                    in EMAIL_ALLOW_DOMAINS
+                    or hashlib.sha256(match.group(0).lower()).hexdigest()
+                    in EMAIL_ALLOW_HASHES):
                 continue
             if category == "email":
                 domain = match.group(0).rsplit(b"@", 1)[1].lower().decode()
@@ -94,6 +117,8 @@ def scan_carchive(data, findings):
     # Cookie: magic(8) pkg_len(4) toc_offset(4) toc_len(4) py_version(4)
     # pylib_name(64), big-endian. Older cookies omit pylib_name.
     pkg_len, toc_offset, toc_len = struct.unpack("!III", data[pos + 8:pos + 20])
+    if not (0 < pkg_len <= len(data) and toc_offset + toc_len <= pkg_len):
+        return False
     start = len(data) - pkg_len
     toc = data[start + toc_offset:start + toc_offset + toc_len]
     offset = 0
