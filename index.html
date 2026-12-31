@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>翼DXF | 翼リブのDXF生成ツール</title>
+<meta name="description" content="翼型やリブ形状のCSV・JSON・DATから、CNCリブやバルサ部品のDXFをPC上で生成。WindowsとMacに対応。">
+<style>
+*{box-sizing:border-box}
+body{margin:auto;width:min(1120px,90%);font:16px/1.85 system-ui,sans-serif;color:#12253b;background:#fafbf9}
+a{color:#1354ad;text-underline-offset:4px}
+header,footer,nav,.actions,.panel,aside{display:flex;align-items:center;gap:20px;flex-wrap:wrap}
+header,footer,aside{justify-content:space-between;padding:22px 0;font-size:14px}
+header{border-bottom:1px solid #ccd5da}
+header a,footer a{text-decoration:none;color:inherit}
+header strong{font-size:22px;letter-spacing:-1px;display:flex;align-items:center;gap:10px}
+main{display:grid;grid-template-columns:4fr 5fr;gap:4%;align-items:center;padding:76px 0}
+small,b{font:600 13px ui-monospace,monospace;letter-spacing:.09em;color:#175aba}
+h1{font-size:clamp(34px,3.7vw,56px);line-height:1.32;letter-spacing:-.045em;margin:16px 0}
+p{color:#496075;margin:14px 0}
+.actions{gap:10px;margin:26px 0 12px}
+.actions a{background:#165bc2;color:white;padding:12px 17px;border-radius:7px;font-size:15px;font-weight:650;text-decoration:none}
+.actions a:hover{background:#073887}
+.note{font-size:13px}
+figure{margin:0;background-color:#103966;background-image:linear-gradient(#ffffff0c 1px,transparent 1px),linear-gradient(90deg,#ffffff0c 1px,transparent 1px);background-size:24px 24px;border-radius:14px;color:white;padding:20px 0}
+aside{padding:0 6%;font:13px monospace;color:#b4dafa}
+figure img{display:block;width:100%;aspect-ratio:3.5;margin:42px 0}
+.panel{gap:5px;justify-content:center}
+button{font:inherit;font-size:14px;color:#cee5ff;cursor:pointer;padding:6px 12px;border:0;background:transparent;border-radius:5px}
+button[aria-pressed=true],button:hover{color:white;background:#ffffff24}
+section,footer{border-top:1px solid #ccd5da}
+section{padding:34px 0 54px}
+h2{margin:0 0 24px;font-size:28px}
+ol{display:grid;grid-template-columns:repeat(3,1fr);padding:0;list-style:none;gap:5%;margin:0}
+h3{margin:4px 0}
+li p{margin:6px 0;font-size:15px}
+footer{color:#496075}
+a:hover{text-decoration:underline}
+@media(max-width:960px){main,ol{grid-template-columns:1fr;gap:28px}main{padding:38px 0}figure img{margin:26px 0}header,nav{gap:12px;font-size:13px}.actions a,button{font-size:13px;padding:9px}header strong{font-size:18px}}
+</style>
+<header><strong><svg width="39" height="23" viewBox="0 0 39 23" aria-hidden="true"><path fill="#165bc2" d="M0 11 39 0 12 14 4 14ZM7 17 30 9 12 23Z"/></svg>翼DXF</strong>
+<nav><a href="#start">使い方</a><a href="https://github.com/tokutori/Wing_Data_Generator_As_DXF/blob/main/TEAM_RULES.md">チーム設定</a><a href="https://github.com/tokutori/Wing_Data_Generator_As_DXF">GitHub ↗</a></nav></header>
+<main>
+<div><small>WING DXF &nbsp; / &nbsp; DESKTOP</small>
+<h1>翼リブの形状から、<br>加工用のDXFへ。</h1>
+<p>CSV・JSON・DATから、CNCリブやバルサ部品の図面と板取りDXFを生成します。CADソフトは不要で、設計データはお使いのPC上で処理します。</p>
+<div class="actions"><a href="https://github.com/tokutori/Wing_Data_Generator_As_DXF/releases/latest/download/WingDXF-Windows-x64.exe">↓ Windows x64</a><a href="https://github.com/tokutori/Wing_Data_Generator_As_DXF/releases/latest/download/WingDXF-macOS-arm64.zip">↓ Mac（Apple Silicon）</a></div>
+<div class="note">配布版は未署名です。<a href="https://github.com/tokutori/Wing_Data_Generator_As_DXF/releases/latest">最新版の詳細と初回起動の案内 ↗</a></div>
+</div>
+<figure>
+<aside><span>＋ &nbsp; DXF PREVIEW</span><span>合成サンプル &nbsp; ＋</span></aside>
+<img src="0.svg" alt="CNCリブの輪郭と穴">
+<div class="panel" role="group" aria-label="図面を切り替える"><button aria-pressed="true">CNCリブ</button><button aria-pressed="false">補強用バルサ</button><button aria-pressed="false">三角バルサ</button></div>
+</figure>
+</main>
+<section id="start"><h2>サンプルで試す</h2>
+<ol>
+<li><b>01</b><h3>アプリを起動</h3><p>お使いのOSに合う配布版をダウンロードします。MacではZIPを展開してからアプリを開きます。</p></li>
+<li><b>02</b><h3>サンプルを読み込む</h3><p><a href="example.json" download>example.json を保存 ↓</a> し、アプリの入力に選びます。架空の翼型と処理設定が入っているので、このファイルだけで試せます。</p></li>
+<li><b>03</b><h3>DXFを生成して確認</h3><p>出力先を指定して生成し、輪郭や穴の位置を確認します。実際の製作には<a href="https://github.com/tokutori/Wing_Data_Generator_As_DXF/blob/main/TEAM_RULES.md">自チームの寸法と処理設定</a>を使ってください。</p></li>
+</ol></section>
+<footer><span>翼DXF &nbsp; / &nbsp; MIT License</span><nav><a href="https://github.com/tokutori/Wing_Data_Generator_As_DXF/blob/main/wing_dxf/INPUT_SPEC.md">入力仕様</a><a href="https://github.com/tokutori/Wing_Data_Generator_As_DXF/blob/main/wing_dxf/README.md">詳細ガイド</a><a href="https://github.com/tokutori/Wing_Data_Generator_As_DXF/issues">不具合の報告 ↗</a></nav></footer>
+<script>
+const buttons=document.querySelectorAll('button'), preview=document.querySelector('figure img');
+buttons.forEach((button,index)=>button.onclick=()=>{
+  buttons.forEach(b=>b.setAttribute('aria-pressed',String(b===button)));
+  preview.src=index+'.svg';
+  preview.alt=button.textContent+'の図面';
+});
+</script>
+</html>
