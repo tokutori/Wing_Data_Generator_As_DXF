@@ -10,7 +10,8 @@ header{padding:10px 16px;border-bottom:1px solid var(--edge);gap:18px}
 h1{font-size:clamp(19px,2vw,26px);letter-spacing:-.04em}
 h1 img{width:36px}
 [data-theme=dark] h1 img{filter:brightness(1.7)}
-nav{margin-left:auto;gap:18px}
+nav{margin-left:auto;gap:4px 14px;flex-wrap:wrap}
+nav a{display:flex;align-items:center;min-height:32px}
 nav,footer,.help,.link,#registered,#drop p,#status,#results span,summary,pre,#caption,#unit,output{font-size:13px}
 a,.link,.help>button{color:var(--link);text-decoration:none}
 a:hover,.link:hover,.help>button:hover{text-decoration:underline}
