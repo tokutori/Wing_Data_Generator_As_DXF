@@ -52,9 +52,13 @@ def _example_destination(example):
 
 
 # Split literals so the pattern itself is not a home path in the tree.
+# A user name may contain spaces; allow up to three internal single
+# spaces, bounded, still terminated by the separator.
 _HOME_PATH = re.compile(
-    '(?:/' + 'Users/[^/\\s\'"]+|/' + 'home/[^/\\s\'"]+'
-    '|[A-Za-z]:\\\\' + 'Users\\\\[^\\\\\\s\'"]+)')
+    '(?:/' + 'Users/[^/\\s\'"]{1,32}(?: [^/\\s\'"]{1,32}){0,3}'
+    '|/' + 'home/[^/\\s\'"]{1,32}(?: [^/\\s\'"]{1,32}){0,3}'
+    '|[A-Za-z]:\\\\' + 'Users\\\\[^\\\\\\s\'"]{1,32}'
+    '(?: [^\\\\\\s\'"]{1,32}){0,3})')
 
 
 def _sanitize_value(value):

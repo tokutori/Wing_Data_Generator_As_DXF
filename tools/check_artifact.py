@@ -37,10 +37,14 @@ NEUTRAL_USERS = {b"runner", b"runneradmin", b"shared", b"public",
 # lookbehind: unbounded [\w.+-]+ over multi-megabyte binaries backtracks
 # quadratically on long word-character runs. The TLD list keeps code
 # strings such as "z@D.setdefault" from counting as an email address.
+# A user name may contain spaces ("John Doe"); allow up to three
+# internal single spaces, bounded, still terminated by the separator.
+_USER_POSIX = rb"([^/\s'\"\\]{1,32}(?: [^/\s'\"\\]{1,32}){0,3})"
+_USER_WIN = rb"([^\\\s'\"]{1,32}(?: [^\\\s'\"]{1,32}){0,3})"
 PATTERNS = [
-    ("home_path", re.compile(rb"(?<![A-Za-z0-9_.-])/Users/([^/\s'\"\\]{1,64})/")),
-    ("home_path", re.compile(rb"(?<![A-Za-z0-9_.-])/home/([^/\s'\"\\]{1,64})/")),
-    ("home_path", re.compile(rb"[A-Za-z]:\\Users\\([^\\\s'\"]{1,64})\\")),
+    ("home_path", re.compile(rb"(?<![A-Za-z0-9_.-])/Users/" + _USER_POSIX + rb"/")),
+    ("home_path", re.compile(rb"(?<![A-Za-z0-9_.-])/home/" + _USER_POSIX + rb"/")),
+    ("home_path", re.compile(rb"[A-Za-z]:\\Users\\" + _USER_WIN + rb"\\")),
     ("email", re.compile(
         rb"(?<![A-Za-z0-9._%+\-])[A-Za-z0-9._%+\-]{1,64}"
         rb"@[A-Za-z0-9.\-]{1,255}"
@@ -70,6 +74,10 @@ EMAIL_ALLOW_DOMAINS = {
 # SHA-256 of exact third-party addresses in the stock CPython standard
 # library, so no address itself is stored in this file or printed.
 EMAIL_ALLOW_HASHES = {
+    # Tk library contributors (scaling.tcl / icons.tcl copyright
+    # notices in the bundled Tcl/Tk), confirmed third-party.
+    "235709528f69ac75fe27f43b3f5b7fce3da52b6425ed71f7c48fddd238deb261",
+    "bbcb314dc735ce64b0aa4cc874067783c266f74c6a905984a3558378163afc85",
     "0b84fb44c13177475e625312dec2e51184be1b2d849e127f3fa345f0fce0babf",
     "0ea5e84a8d854b468580f3a1a44472eaf26fe278dae0bb82d72085904bbd6662",
     "109727c97def23b79ffc4bc8e781cea59cada195906c8e4c53a5c7869bd69a62",
@@ -126,7 +134,15 @@ MAX_DEPTH = 6
 
 
 class InspectionError(ValueError):
-    """A container could not be parsed, or required content is missing."""
+    """A container could not be parsed, or required content is missing.
+
+    Carries only a fixed error code: raw exception messages, file
+    names, paths, and addresses must never reach the log.
+    """
+
+    def __init__(self, code):
+        super().__init__(code)
+        self.code = code
 
 
 def _stats():
@@ -141,6 +157,17 @@ def scan(data, findings):
                 if match.group(1).lower() in NEUTRAL_USERS:
                     continue
             else:
+                # Require a plausible delimiter around the address, so
+                # email-shaped byte sequences inside compressed or
+                # encoded binary data are not counted. Real addresses
+                # in text and in string tables are delimited.
+                start, end = match.span()
+                before = data[start - 1:start]
+                after = data[end:end + 1]
+                if before and before not in b"\x00\t\n\r <([{\'\"=:;,":
+                    continue
+                if after and after not in b"\x00\t\n\r >)]}\'\".,:;":
+                    continue
                 address = match.group(0).lower()
                 if address.endswith(EMAIL_ALLOW_SUFFIXES):
                     continue
@@ -170,11 +197,10 @@ def _scan_pyz_reader(reader, findings, stats):
             data = reader.extract(name, raw=True)
         except Exception as error:
             stats["parse_failures"] += 1
-            raise InspectionError(
-                f"PYZ module could not be extracted ({type(error).__name__})")
+            raise InspectionError("pyz_module_extract_failed")
         if data is None:
             stats["parse_failures"] += 1
-            raise InspectionError("PYZ module had no data")
+            raise InspectionError("pyz_module_no_data")
         stats["modules"] += 1
         if name.startswith("_sysconfigdata"):
             stats["sysconfigdata_modules"] += 1
@@ -183,15 +209,14 @@ def _scan_pyz_reader(reader, findings, stats):
 
 def _scan_pyz_manual(data, findings, stats):
     if len(data) < 12:
-        raise InspectionError("PYZ archive too short")
+        raise InspectionError("pyz_too_short")
     toc_offset = struct.unpack("!i", data[8:12])[0]
     if not 12 <= toc_offset < len(data):
-        raise InspectionError("PYZ table of contents out of range")
+        raise InspectionError("pyz_toc_out_of_range")
     try:
         toc = marshal.loads(data[toc_offset:])
     except Exception as error:
-        raise InspectionError(
-            f"PYZ table of contents unparseable ({type(error).__name__})")
+        raise InspectionError("pyz_toc_unparseable")
     stats["pyz"] += 1
     for name, (kind, offset, length) in toc:
         if kind == 3:  # namespace package: no data blob
@@ -199,13 +224,12 @@ def _scan_pyz_manual(data, findings, stats):
         entry = data[offset:offset + length]
         if len(entry) != length:
             stats["parse_failures"] += 1
-            raise InspectionError("PYZ module out of range")
+            raise InspectionError("pyz_module_out_of_range")
         try:
             entry = zlib.decompress(entry)
         except Exception as error:
             stats["parse_failures"] += 1
-            raise InspectionError(
-                f"PYZ module could not be decompressed ({type(error).__name__})")
+            raise InspectionError("pyz_module_decompress_failed")
         stats["modules"] += 1
         if str(name).startswith("_sysconfigdata"):
             stats["sysconfigdata_modules"] += 1
@@ -228,8 +252,7 @@ def scan_pyz_bytes(data, findings, stats):
             reader = zlib_reader(name, 0)
         except Exception as error:
             stats["parse_failures"] += 1
-            raise InspectionError(
-                f"PYZ archive unparseable ({type(error).__name__})")
+            raise InspectionError("pyz_unparseable")
         _scan_pyz_reader(reader, findings, stats)
     finally:
         os.unlink(name)
@@ -252,7 +275,7 @@ def _scan_carchive_manual(data, findings, stats, depth):
     start = pos + 88 - pkg_len
     toc = data[start + toc_offset:start + toc_offset + toc_len]
     if len(toc) != toc_len:
-        raise InspectionError("CArchive table of contents out of range")
+        raise InspectionError("carchive_toc_out_of_range")
     stats["carchives"] += 1
     pyz_seen = 0
     offset = 0
@@ -261,23 +284,22 @@ def _scan_carchive_manual(data, findings, stats, depth):
             "!IIiiBc", toc[offset:offset + 18])
         if entry_len < 18 or offset + entry_len > len(toc) or comp_len < 0:
             stats["parse_failures"] += 1
-            raise InspectionError("CArchive entry out of range")
+            raise InspectionError("carchive_entry_out_of_range")
         name = toc[offset + 18:offset + entry_len].split(b"\x00")[0]
         entry = data[start + entry_pos:start + entry_pos + comp_len]
         if len(entry) != comp_len:
             stats["parse_failures"] += 1
-            raise InspectionError("CArchive entry truncated")
+            raise InspectionError("carchive_entry_truncated")
         if flag:
             try:
                 entry = zlib.decompress(entry)
             except Exception as error:
                 stats["parse_failures"] += 1
-                raise InspectionError(
-                    f"CArchive entry could not be decompressed ({type(error).__name__})")
+                raise InspectionError("carchive_entry_decompress_failed")
         if kind == b"z" or name.lower().endswith(b".pyz"):
             if entry[:4] != b"PYZ\x00":
                 stats["parse_failures"] += 1
-                raise InspectionError("embedded PYZ could not be parsed")
+                raise InspectionError("embedded_pyz_unparseable")
             scan_pyz_bytes(entry, findings, stats)
             pyz_seen += 1
         else:
@@ -286,7 +308,7 @@ def _scan_carchive_manual(data, findings, stats, depth):
         offset += entry_len
     if offset != len(toc):
         stats["parse_failures"] += 1
-        raise InspectionError("CArchive table of contents malformed")
+        raise InspectionError("carchive_toc_malformed")
     return pyz_seen
 
 
@@ -303,8 +325,7 @@ def scan_carchive_bytes(data, findings, stats, depth=0):
             reader = carchive_reader(temp_name)
         except Exception as error:
             stats["parse_failures"] += 1
-            raise InspectionError(
-                f"CArchive unparseable ({type(error).__name__})")
+            raise InspectionError("carchive_unparseable")
         stats["carchives"] += 1
         pyz_seen = 0
         for name, entry in reader.toc.items():
@@ -314,8 +335,7 @@ def scan_carchive_bytes(data, findings, stats, depth=0):
                     embedded = reader.open_embedded_archive(name)
                 except Exception as error:
                     stats["parse_failures"] += 1
-                    raise InspectionError(
-                        f"embedded PYZ could not be opened ({type(error).__name__})")
+                    raise InspectionError("embedded_pyz_open_failed")
                 _scan_pyz_reader(embedded, findings, stats)
                 pyz_seen += 1
                 continue
@@ -323,15 +343,24 @@ def scan_carchive_bytes(data, findings, stats, depth=0):
                 payload = reader.extract(name)
             except Exception as error:
                 stats["parse_failures"] += 1
-                raise InspectionError(
-                    f"CArchive entry could not be extracted ({type(error).__name__})")
+                raise InspectionError("carchive_entry_extract_failed")
             scan_bytes(payload, name, findings, stats, depth + 1)
         return pyz_seen
     finally:
         os.unlink(temp_name)
 
 
+def _is_appledouble(name):
+    parts = name.replace("\\", "/").split("/")
+    return "__MACOSX" in parts or parts[-1].startswith("._")
+
+
 def _is_executable(name, data):
+    if _is_appledouble(name):
+        # AppleDouble resource-fork metadata in a macOS ZIP is not an
+        # executable; it is still plain-scanned. The real executable
+        # must still be present and inspected (require_frozen).
+        return False
     # Only the frozen entry executable must carry a CArchive/PYZ: the
     # Windows .exe and the macOS bundle's Contents/MacOS binary. Other
     # Mach-O/PE binaries in the bundle are shared libraries and are
@@ -346,7 +375,7 @@ def scan_bytes(data, name, findings, stats, depth=0):
     """Recursively scan one file or container member."""
     if depth > MAX_DEPTH:
         stats["parse_failures"] += 1
-        raise InspectionError("container nesting too deep")
+        raise InspectionError("container_nesting_too_deep")
     lowered = name.lower()
     if zipfile.is_zipfile(io.BytesIO(data)):
         stats["zips"] += 1
@@ -362,24 +391,22 @@ def scan_bytes(data, name, findings, stats, depth=0):
                         member = archive.read(info)
                     except Exception as error:
                         stats["parse_failures"] += 1
-                        raise InspectionError(
-                            f"zip member unreadable ({type(error).__name__})")
+                        raise InspectionError("zip_member_unreadable")
                     scan_bytes(member, info.filename, findings, stats,
                                depth + 1)
         except InspectionError:
             raise
         except Exception as error:
             stats["parse_failures"] += 1
-            raise InspectionError(
-                f"zip archive unparseable ({type(error).__name__})")
+            raise InspectionError("zip_unparseable")
         return
     if lowered.endswith(".zip"):
         stats["parse_failures"] += 1
-        raise InspectionError(f"unparseable zip container: {name}")
+        raise InspectionError("zip_unparseable")
     if data[:4] == b"PYZ\x00" or lowered.endswith(".pyz"):
         if data[:4] != b"PYZ\x00":
             stats["parse_failures"] += 1
-            raise InspectionError(f"unparseable PYZ container: {name}")
+            raise InspectionError("pyz_unparseable")
         scan_pyz_bytes(data, findings, stats)
         return
     if _cookie_plausible(data):
@@ -387,7 +414,7 @@ def scan_bytes(data, name, findings, stats, depth=0):
         scan(data, findings)
         if _is_executable(name, data) and pyz_seen == 0:
             stats["parse_failures"] += 1
-            raise InspectionError("executable has no embedded PYZ")
+            raise InspectionError("executable_no_pyz")
         return
     if _is_executable(name, data):
         # A frozen executable without a readable CArchive/PYZ cannot be
@@ -395,7 +422,7 @@ def scan_bytes(data, name, findings, stats, depth=0):
         # libraries (.dylib/.so/.dll) are not executables here and are
         # plain-scanned below.
         stats["parse_failures"] += 1
-        raise InspectionError("executable CArchive/PYZ not found")
+        raise InspectionError("executable_no_carchive")
     scan(data, findings)
 
 
@@ -405,7 +432,7 @@ def inspect(path, require_frozen=False):
     files = [path] if path.is_file() else sorted(
         p for p in path.rglob("*") if p.is_file())
     if not files:
-        raise InspectionError("no files to inspect")
+        raise InspectionError("no_files")
     try:
         for file in files:
             stats["files"] += 1
@@ -424,8 +451,7 @@ def inspect(path, require_frozen=False):
             missing.append("modules")
         if missing:
             stats["parse_failures"] += 1
-            raise InspectionError(
-                "required frozen content not inspected: " + ",".join(missing))
+            raise InspectionError("required_frozen_missing")
     return findings, stats
 
 
@@ -447,8 +473,9 @@ def main(argv):
     except Exception as error:  # parse failure must stop distribution
         findings = getattr(error, "findings", findings)
         stats = getattr(error, "stats", stats)
+        code = getattr(error, "code", "internal_error")
         print(f"::error::artifact check: FAILED "
-              f"({type(error).__name__}: {error}; {_summary(findings, stats)})")
+              f"(code={code}; {_summary(findings, stats)})")
         return 1
     if findings:
         print(f"::error::artifact check: FAILED ({_summary(findings, stats)})")

@@ -1,5 +1,6 @@
 """Tests for tools/check_artifact.py (packaged-artifact inspection)."""
 
+import contextlib
 import io
 import marshal
 import struct
@@ -143,6 +144,90 @@ class ArtifactCheckTests(unittest.TestCase):
             path.write_bytes(buf.getvalue())
             with self.assertRaises(Exception):
                 check_artifact.inspect(path, require_frozen=True)
+
+    def test_spaced_user_names_are_found(self):
+        cases = [
+            b"p = '" + b'/' + b"Users/Fictional Builder/.local/python'\n",
+            b"p = '" + b'/' + b"home/fictional builder/python'\n",
+            b"p = 'C:" + b'\\' + b"Users" + b'\\' + b"Fictional Builder"
+            + b'\\' + b"AppData'\n",
+        ]
+        for data in cases:
+            findings = self.inspect_bytes('x.bin', data)
+            self.assertEqual(findings.get('home_path'), 1, data)
+
+    def test_spaced_user_name_in_pyz_sysconfigdata_is_found(self):
+        pyz = make_pyz({
+            '_sysconfigdata__darwin_darwin':
+                b"p = '" + b'/' + b"Users/Fictional Builder/.local'\n",
+        })
+        findings = self.inspect_bytes('PYZ.pyz', pyz)
+        self.assertEqual(findings.get('home_path'), 1)
+
+    def test_sanitize_removes_spaced_user_names(self):
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+        from wing_dxf import build_app
+        for value in ('/' + 'Users/Fictional Builder/.local/python',
+                      '/' + 'home/fictional builder/python',
+                      'C:' + '\\' + 'Users' + '\\' + 'Fictional Builder'
+                      + '\\' + 'AppData'):
+            cleaned = build_app._sanitize_value(value)
+            self.assertNotIn('Fictional', cleaned)
+            self.assertNotIn('fictional', cleaned)
+
+    def test_appledouble_is_not_an_executable(self):
+        pyz = make_pyz({'wing_dxf.gui': b'x = 1\n'})
+        exe = make_carchive({'PYZ.pyz': ('z', pyz)})
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, 'w') as z:
+            z.writestr('WingDXF.app/Contents/MacOS/WingDXF', exe)
+            z.writestr('WingDXF.app/Contents/MacOS/._WingDXF',
+                       b'\x00\x05\x16\x07' + b'\x00' * 64)
+            z.writestr('__MACOSX/WingDXF.app/Contents/MacOS/._WingDXF',
+                       b'\x00\x05\x16\x07' + b'\x00' * 64)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'WingDXF-macos-arm64.zip'
+            path.write_bytes(buf.getvalue())
+            findings, stats = check_artifact.inspect(path, require_frozen=True)
+        self.assertEqual(findings, {})
+        self.assertEqual(stats['carchives'], 1)
+
+    def test_appledouble_alone_does_not_satisfy_frozen(self):
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, 'w') as z:
+            z.writestr('WingDXF.app/Contents/MacOS/._WingDXF',
+                       b'\x00\x05\x16\x07' + b'\x00' * 64)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'only-appledouble.zip'
+            path.write_bytes(buf.getvalue())
+            with self.assertRaises(Exception):
+                check_artifact.inspect(path, require_frozen=True)
+
+    def test_bundled_tk_contributor_address_is_allowed(self):
+        # scaling.tcl copyright notice address (split literal).
+        data = b'Copyright <csaba.nemethi@' + b't-online.de>\n'
+        self.assertEqual(self.inspect_bytes('scaling.tcl', data), {})
+
+    def test_email_shaped_binary_garbage_is_not_counted(self):
+        data = b'\xff\xfeabc@' + b'fictional-domain.com\xff\xfe'
+        self.assertEqual(self.inspect_bytes('lib.bin', data), {})
+        quoted = b"contact = 'fictional-person@" + b"fictional-mail.com'\n"
+        findings = self.inspect_bytes('x.bin', quoted)
+        self.assertEqual(findings.get('email'), 1)
+
+    def test_failure_log_has_code_only(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'fictional-person-secret.zip'
+            path.write_bytes(b'PK\x03\x04broken')
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                result = check_artifact.main(
+                    ['check_artifact.py', str(path)])
+        self.assertEqual(result, 1)
+        logged = out.getvalue()
+        self.assertIn('code=', logged)
+        self.assertNotIn('fictional-person', logged)
+        self.assertNotIn(str(path), logged)
 
 
 if __name__ == '__main__':
