@@ -5,7 +5,7 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; connect-src 'self'; worker-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
 <title>翼データ自動生成ソフト</title>
 <script src="theme.js"></script>
-<link rel="stylesheet" href="style.css?v=7">
+<link rel="stylesheet" href="style.css?v=8">
 <link rel="icon" href="mark.svg">
 <script defer src="runtime/fflate.js"></script>
 <script defer src="app.js?v=4"></script>
@@ -63,11 +63,15 @@
 <details id="messages" hidden><summary>処理メッセージ</summary><pre></pre></details>
 </section>
 </div>
-<details class="help"><summary>初めて使う場合・入力のヒント</summary>
+<div class="help">
+<button popovertarget="tips">初めて使う場合・入力のヒント</button>
+<div class="tips" id="tips" popover="auto" role="region" aria-labelledby="tips-title">
+<div class="row"><strong id="tips-title">初めて使う場合・入力のヒント</strong><button popovertarget="tips" popovertargetaction="hide" aria-label="ヒントを閉じる">×</button></div>
 <p>「合成サンプルを読み込む」→「DXFを生成する」で試せます。例は架空の寸法で、刻印用の文字線を含みません。<a href="example.json" download>サンプルJSONを保存</a></p>
 <p>CSVでサブフォルダ内のDATを参照する場合は、相対パスを保つため「フォルダを選択」を使います。入力専用フォルダを用意してください。処理設定や寸法は自チームで指定し、異なるチームのデータは混ぜないでください。</p>
 <p>登録した処理設定JSONのコピーはこのブラウザのサイトデータに保存されます。同じサイト（tokutori.github.io）内で共有されるため、共用端末では解除してください。元ファイルを更新したら再登録してください。個別の処理設定や変換要求の埋め込み設定がある場合はそちらを優先します。</p>
-<p>PC版の保存設定やローカル文字カタログは自動で読み込みません。入力を変更すると結果が消えるため、先に保存してください。大きなデータは端末のメモリにより処理できない場合があります。</p></details>
+<p>PC版の保存設定やローカル文字カタログは自動で読み込みません。入力を変更すると結果が消えるため、先に保存してください。大きなデータは端末のメモリにより処理できない場合があります。</p>
+</div></div>
 </main>
 <footer><span>翼データ自動生成ソフト</span><a href="https://github.com/tokutori/Wing_Data_Generator_As_DXF">GitHub ↗</a><a href="LICENSE">MIT</a><a href="runtime/LICENSE">Pyodide</a><a href="runtime/FFLATE-LICENSE">fflate</a></footer>
 </html>

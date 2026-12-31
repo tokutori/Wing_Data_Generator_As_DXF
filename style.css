@@ -73,6 +73,15 @@ nav{margin-left:auto}
 [data-theme=dark] header img{filter:brightness(1.65)}
 
 .help{margin:10px 0;font-size:14px}
+.help>button{font:inherit;font-weight:600;color:inherit;background:none;border:0;padding:0}
+.help>button::before{content:"▸";display:inline-block;width:1em;text-align:left}
+.help:has(:popover-open)>button::before{content:"▾"}
+.tips{margin:auto;width:min(640px,92%);max-height:80dvh;overflow:auto;overscroll-behavior:contain;padding:0 20px 10px;border:1px solid #ccd7e3;border-radius:14px;color:inherit;background:white;box-shadow:0 12px 48px #06182b35}
+.tips::backdrop{background:#06182b33}
+.tips .row{position:sticky;top:0;background:inherit;padding:14px 0 8px;flex-wrap:nowrap}
+.tips button{padding:0 9px;font-size:20px}
+[data-theme=dark] .tips{background:#141414;border-color:#444}
+[data-theme=dark] .help>button{background:none;color:inherit}
 #messages{margin:6px 0 0;font-size:14px}
 #messages pre{max-height:22dvh;overflow:auto}
 #results p{margin:8px 0 0;font-size:13px;line-height:1.5}
