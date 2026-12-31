@@ -80,11 +80,11 @@ def _write_sanitized_sysconfigdata(directory):
     name = sysconfig._get_sysconfigdata_name()
     try:
         module = importlib.import_module(name)
-    except ImportError:
+        variables = _sanitize_value(dict(module.build_time_vars))
+    except (ImportError, AttributeError):
         # Windows CPython ships no _sysconfigdata module; there is no
         # embedded build-environment data to sanitize.
         return None
-    variables = _sanitize_value(dict(module.build_time_vars))
     path = Path(directory) / (name + '.py')
     path.write_text(
         '# Sanitized at build time: build-environment home paths removed.\n'
