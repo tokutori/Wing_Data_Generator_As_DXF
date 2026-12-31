@@ -215,6 +215,82 @@ class ArtifactCheckTests(unittest.TestCase):
         findings = self.inspect_bytes('x.bin', quoted)
         self.assertEqual(findings.get('email'), 1)
 
+    def test_confirmed_third_party_hashes_are_allowed(self):
+        # icons.tcl / libpython3.13.dylib candidates from the
+        # Python 3.13.18 bundle, confirmed in the installed sources.
+        for digest in (
+                '947175908f09fab269dbd3955706ef9c2b4f8fc2b5c61bee21912bad0f3ade93',
+                'ec2242ef9080bddd1203af919f5345bf947000f011133549bde608ca921c5742'):
+            self.assertIn(digest, check_artifact.EMAIL_ALLOW_HASHES)
+
+    def test_appledouble_base_library_is_metadata_not_broken_zip(self):
+        inner = io.BytesIO()
+        with zipfile.ZipFile(inner, 'w') as z:
+            z.writestr('mod.py', 'x = 1\n')
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, 'w') as z:
+            z.writestr('WingDXF.app/Contents/Frameworks/base_library.zip',
+                       inner.getvalue())
+            z.writestr(
+                'WingDXF.app/Contents/Frameworks/._base_library.zip',
+                b'\x00\x05\x16\x07' + b'\x00' * 64)
+            z.writestr(
+                '__MACOSX/WingDXF.app/Contents/Frameworks/._base_library.zip',
+                b'\x00\x05\x16\x07' + b'\x00' * 64)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'WingDXF-macos-arm64.zip'
+            path.write_bytes(buf.getvalue())
+            findings, stats = check_artifact.inspect(path)
+        self.assertEqual(findings, {})
+        # Outer ZIP + real base_library.zip; AppleDouble not parsed.
+        self.assertEqual(stats['zips'], 2)
+
+    def test_appledouble_content_is_still_plain_scanned(self):
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, 'w') as z:
+            z.writestr('._base_library.zip',
+                       b'\x00\x05\x16\x07' + b'/' +
+                       b'Users/fictional-builder/secret')
+        findings = self.inspect_bytes('dist.zip', buf.getvalue())
+        self.assertEqual(findings.get('home_path'), 1)
+
+    def test_appledouble_name_with_real_zip_is_still_parsed(self):
+        # A container hiding behind a metadata name (no AppleDouble
+        # magic) must not bypass container inspection.
+        inner = io.BytesIO()
+        with zipfile.ZipFile(inner, 'w') as z:
+            z.writestr('_sysconfigdata.py',
+                       "p = '" + '/' + "Users/fictional-builder/.local'\n")
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, 'w') as z:
+            z.writestr('._base_library.zip', inner.getvalue())
+        findings = self.inspect_bytes('dist.zip', buf.getvalue())
+        self.assertEqual(findings.get('home_path'), 1)
+
+    def test_compiled_code_constants_in_pyz_are_found(self):
+        source = (
+            "contact = 'fictional-person@" + "fictional-mail.com'\n"
+            "def helper():\n"
+            "    return '" + '/' + "Users/fictional-builder/.local'\n"
+            "raise SystemExit('must not execute')\n")
+        payload = marshal.dumps(compile(source, 'fictional_mod.py',
+                                        'exec'))
+        pyz = make_pyz({'fictional_mod': payload})
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'PYZ.pyz'
+            path.write_bytes(pyz)
+            findings, stats = check_artifact.inspect(path)
+        self.assertEqual(findings.get('email'), 1)
+        self.assertEqual(findings.get('home_path'), 1)
+        self.assertGreaterEqual(stats['code_objects'], 2)
+
+    def test_compiled_code_filename_in_pyz_is_found(self):
+        payload = marshal.dumps(compile(
+            'x = 1\n', '/' + 'Users/fictional-builder/mod.py', 'exec'))
+        pyz = make_pyz({'fictional_mod': payload})
+        findings = self.inspect_bytes('PYZ.pyz', pyz)
+        self.assertEqual(findings.get('home_path'), 1)
+
     def test_failure_log_has_code_only(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / 'fictional-person-secret.zip'

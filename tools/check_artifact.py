@@ -127,6 +127,12 @@ EMAIL_ALLOW_HASHES = {
     "f12d63b81504382bafbf21916a122202effd116fcf39881fc75276b33804b98f",
     "f55940e859becf0a4e4639295917c6db13eae71099196343eff3a7c31bce887c",
     "f98715f0226e76a4b8d821b14e6d0c5ed8022d406e711772ed4f161ad96407d6",
+    # Remaining candidates in the Python 3.13.18 / PyInstaller 6.22.3
+    # bundle (icons.tcl and libpython3.13.dylib), confirmed identical
+    # in the installed Python/Tk source files: third-party, exact
+    # address hashes only.
+    "947175908f09fab269dbd3955706ef9c2b4f8fc2b5c61bee21912bad0f3ade93",
+    "ec2242ef9080bddd1203af919f5345bf947000f011133549bde608ca921c5742",
 }
 
 COOKIE_MAGIC = b"MEI\x0c\x0b\x0a\x0b\x0e"
@@ -147,7 +153,8 @@ class InspectionError(ValueError):
 
 def _stats():
     return {"files": 0, "zips": 0, "carchives": 0, "pyz": 0, "modules": 0,
-            "sysconfigdata_modules": 0, "parse_failures": 0}
+            "code_objects": 0, "sysconfigdata_modules": 0,
+            "parse_failures": 0}
 
 
 def scan(data, findings):
@@ -178,6 +185,64 @@ def scan(data, findings):
             findings[category] = findings.get(category, 0) + 1
 
 
+def _scan_code_object(code, findings, stats):
+    """Recursively scan a code object's strings without executing it.
+
+    Marshal-encoded string constants are length-prefixed, so a plain
+    byte scan misses addresses and paths inside compiled modules (the
+    surrounding bytes are not delimiters). Walk string/bytes constants,
+    nested code objects, and filename/name metadata explicitly. Only
+    applied to PYZ/.pyc content from our own trusted build; the code
+    object is inspected, never executed.
+    """
+    stack = [(code, 0)]
+    seen = set()
+    while stack:
+        obj, depth = stack.pop()
+        if depth > 100 or id(obj) in seen:
+            continue
+        seen.add(id(obj))
+        if hasattr(obj, "co_consts"):  # code object
+            stats["code_objects"] += 1
+            for text in (obj.co_filename, obj.co_name,
+                         getattr(obj, "co_qualname", ""),
+                         *obj.co_varnames, *obj.co_names,
+                         *obj.co_freevars, *obj.co_cellvars):
+                stack.append((text, depth + 1))
+            for const in obj.co_consts:
+                stack.append((const, depth + 1))
+        elif isinstance(obj, str):
+            scan(b"'" + obj.encode("utf-8", "backslashreplace") + b"'",
+                 findings)
+        elif isinstance(obj, (bytes, bytearray)):
+            scan(b"'" + bytes(obj) + b"'", findings)
+        elif isinstance(obj, (tuple, frozenset, list)):
+            for item in obj:
+                stack.append((item, depth + 1))
+
+
+def _scan_marshalled_code(data, findings, stats):
+    """Scan data if it is a marshalled code object; return success."""
+    try:
+        code = marshal.loads(data)
+    except Exception:
+        return False
+    if not hasattr(code, "co_consts"):
+        return False
+    _scan_code_object(code, findings, stats)
+    return True
+
+
+def _scan_module_payload(data, findings, stats):
+    """Scan a PYZ module: code-object strings, else plain bytes.
+
+    A marshalled code object is scanned through its decoded strings
+    only, so findings are not double-counted with the raw bytes.
+    """
+    if not _scan_marshalled_code(data, findings, stats):
+        scan(data, findings)
+
+
 def _pyinstaller_readers():
     try:
         from PyInstaller.archive.readers import CArchiveReader, ZlibArchiveReader
@@ -204,7 +269,7 @@ def _scan_pyz_reader(reader, findings, stats):
         stats["modules"] += 1
         if name.startswith("_sysconfigdata"):
             stats["sysconfigdata_modules"] += 1
-        scan(data, findings)
+        _scan_module_payload(data, findings, stats)
 
 
 def _scan_pyz_manual(data, findings, stats):
@@ -233,7 +298,7 @@ def _scan_pyz_manual(data, findings, stats):
         stats["modules"] += 1
         if str(name).startswith("_sysconfigdata"):
             stats["sysconfigdata_modules"] += 1
-        scan(entry, findings)
+        _scan_module_payload(entry, findings, stats)
 
 
 def scan_pyz_bytes(data, findings, stats):
@@ -355,6 +420,21 @@ def _is_appledouble(name):
     return "__MACOSX" in parts or parts[-1].startswith("._")
 
 
+# AppleDouble (0x00051607) / AppleSingle (0x00051600) magic values.
+APPLEDOUBLE_MAGICS = (b"\x00\x05\x16\x07", b"\x00\x05\x16\x00")
+
+
+def _is_appledouble_metadata(name, data):
+    """True only for AppleDouble-named data with the AppleDouble magic.
+
+    A file merely named like metadata (e.g. ._base_library.zip) whose
+    content is really a container must still be parsed as one; only
+    genuine metadata is kept out of container parsing, and it is
+    still plain-scanned.
+    """
+    return _is_appledouble(name) and data[:4] in APPLEDOUBLE_MAGICS
+
+
 def _is_executable(name, data):
     if _is_appledouble(name):
         # AppleDouble resource-fork metadata in a macOS ZIP is not an
@@ -377,6 +457,12 @@ def scan_bytes(data, name, findings, stats, depth=0):
         stats["parse_failures"] += 1
         raise InspectionError("container_nesting_too_deep")
     lowered = name.lower()
+    if _is_appledouble_metadata(name, data):
+        # Resource-fork metadata (e.g. ._base_library.zip): never a
+        # container or executable, but its content is plain-scanned.
+        # The real base_library.zip is parsed normally below.
+        scan(data, findings)
+        return
     if zipfile.is_zipfile(io.BytesIO(data)):
         stats["zips"] += 1
         try:
@@ -423,6 +509,12 @@ def scan_bytes(data, name, findings, stats, depth=0):
         # plain-scanned below.
         stats["parse_failures"] += 1
         raise InspectionError("executable_no_carchive")
+    if lowered.endswith(".pyc") and len(data) > 16:
+        # Compiled module (e.g. in base_library.zip): 16-byte header,
+        # then a marshalled code object. Inspect its decoded strings
+        # instead of the raw bytes to avoid double-counting.
+        if _scan_marshalled_code(data[16:], findings, stats):
+            return
     scan(data, findings)
 
 
@@ -458,7 +550,7 @@ def inspect(path, require_frozen=False):
 def _summary(findings, stats):
     parts = [f"{key}={stats[key]}" for key in
              ("files", "zips", "carchives", "pyz", "modules",
-              "sysconfigdata_modules", "parse_failures")]
+              "code_objects", "sysconfigdata_modules", "parse_failures")]
     parts += [f"{key}={value}" for key, value in sorted(findings.items())]
     return ", ".join(parts)
 
