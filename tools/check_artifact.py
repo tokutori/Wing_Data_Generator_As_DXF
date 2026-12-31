@@ -9,6 +9,7 @@ recognised container fails the check.
 """
 
 import hashlib
+import os
 import io
 import marshal
 import re
@@ -63,6 +64,11 @@ def scan(data, findings, bundled=False):
         for match in pattern.finditer(data):
             if category == "home_path":
                 if match.group(1).lower() in NEUTRAL_USERS:
+                    continue
+                if os.environ.get("ARTIFACT_CHECK_DEBUG_USERS"):
+                    user = match.group(1).decode(errors="replace")
+                    key = f"home_path_user:{user}"
+                    findings[key] = findings.get(key, 0) + 1
                     continue
             elif match.group(0).lower().endswith(EMAIL_ALLOW):
                 continue
