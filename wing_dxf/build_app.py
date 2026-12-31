@@ -78,7 +78,12 @@ def _write_sanitized_sysconfigdata(directory):
     standard library on the analysis path.
     """
     name = sysconfig._get_sysconfigdata_name()
-    module = importlib.import_module(name)
+    try:
+        module = importlib.import_module(name)
+    except ImportError:
+        # Windows CPython ships no _sysconfigdata module; there is no
+        # embedded build-environment data to sanitize.
+        return None
     variables = _sanitize_value(dict(module.build_time_vars))
     path = Path(directory) / (name + '.py')
     path.write_text(
@@ -130,8 +135,9 @@ def _build(output, name, platform_options):
     with tempfile.TemporaryDirectory(prefix='wingdxf-build-home-') as home, \
             tempfile.TemporaryDirectory(prefix='wingdxf-sysconfig-') as cleaned:
         module_name = _write_sanitized_sysconfigdata(cleaned)
-        command[command.index('--paths') + 1:command.index('--paths') + 1] = [
-            '--paths', cleaned, '--hidden-import', module_name]
+        if module_name is not None:
+            command[command.index('--paths') + 1:command.index('--paths') + 1] = [
+                '--paths', cleaned, '--hidden-import', module_name]
         env.update(HOME=home, USERPROFILE=home, PYTHONDONTWRITEBYTECODE='1')
         subprocess.run(command, cwd=PROJECT, check=True, env=env)
 
