@@ -49,6 +49,11 @@ def scan(data, findings):
                     continue
             elif match.group(0).lower().endswith(EMAIL_ALLOW):
                 continue
+            if category == "email":
+                domain = match.group(0).rsplit(b"@", 1)[1].lower().decode()
+                key = f"email_domain:{domain}"
+                findings[key] = findings.get(key, 0) + 1
+                continue
             findings[category] = findings.get(category, 0) + 1
 
 
@@ -140,7 +145,7 @@ def main(argv):
     try:
         findings, count = inspect(Path(argv[1]))
     except Exception as error:  # parse failure must stop distribution
-        print(f"::error::artifact check: FAILED (unparseable: {type(error).__name__})")
+        print(f"::error::artifact check: FAILED (unparseable: {type(error).__name__}: {error})")
         return 1
     if findings:
         summary = ", ".join(f"{k}={v}" for k, v in sorted(findings.items()))
