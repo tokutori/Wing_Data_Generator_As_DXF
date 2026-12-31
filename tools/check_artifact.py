@@ -1,11 +1,17 @@
 #!/usr/bin/env python3
 """Inspect a packaged WingDXF artifact for build-environment personal data.
 
-Scans plain files plus embedded containers that a plain grep cannot see
-into: PyInstaller CArchive entries, PYZ modules, and zip members such as
-base_library.zip. Findings are reported only as category and count; the
-matched personal data itself is never printed. Any parse failure of a
-recognised container fails the check.
+Recursively scans plain files and every embedded container a plain grep
+cannot see into: distribution ZIP members (including the executable
+inside), PyInstaller CArchive entries, PYZ modules and packages, and zip
+members such as base_library.zip. CArchive/PYZ parsing uses PyInstaller's
+own CArchiveReader / open_embedded_archive when PyInstaller is available
+(the workflows install it before inspecting, with the same Python that
+built the artifact); a strict built-in parser is the fallback.
+
+Findings are reported only as category and count; matched personal data
+itself is never printed. Parse failures, a missing embedded PYZ in an
+executable, and uninspected required modules all fail the check.
 """
 
 import hashlib
@@ -14,6 +20,7 @@ import marshal
 import re
 import struct
 import sys
+import tempfile
 import zipfile
 import zlib
 from pathlib import Path
@@ -27,9 +34,8 @@ NEUTRAL_USERS = {b"runner", b"runneradmin", b"shared", b"public",
 
 # Every quantifier is bounded and the email pattern is anchored by a
 # lookbehind: unbounded [\w.+-]+ over multi-megabyte binaries backtracks
-# quadratically on long word-character runs (the macOS .app inspection
-# did not finish). The TLD list keeps code strings such as
-# "z@D.setdefault" from counting as an email address.
+# quadratically on long word-character runs. The TLD list keeps code
+# strings such as "z@D.setdefault" from counting as an email address.
 PATTERNS = [
     ("home_path", re.compile(rb"(?<![A-Za-z0-9_.-])/Users/([^/\s'\"\\]{1,64})/")),
     ("home_path", re.compile(rb"(?<![A-Za-z0-9_.-])/home/([^/\s'\"\\]{1,64})/")),
@@ -37,17 +43,22 @@ PATTERNS = [
     ("email", re.compile(
         rb"(?<![A-Za-z0-9._%+\-])[A-Za-z0-9._%+\-]{1,64}"
         rb"@[A-Za-z0-9.\-]{1,255}"
-        rb"\.(?:com|net|org|edu|gov|info|biz|name|pro|museum|"
-        rb"[a-z]{2})(?![A-Za-z0-9.\-])",
+        # Explicit TLD list: a generic [a-z]{2} matches binary garbage
+        # inside compressed/compiled data as false email addresses.
+        rb"\.(?:com|net|org|edu|gov|info|biz|name|pro|museum|io|dev|me|"
+        rb"jp|uk|de|fr|au|ca|us|eu|cn|kr|tw|hk|sg|nz|ch|nl|se|no|fi|dk|"
+        rb"es|it|be|at|pl|ru|br|in|za|mx|ar|cl|pe|il|ae|sa|tr|id|my|th|"
+        rb"vn|ph)(?![A-Za-z0-9.\-])",
         re.IGNORECASE)),
 ]
-EMAIL_ALLOW = (b"@users.noreply.github.com", b"@example.invalid",
-               b"@example.com", b"@python.org")
-# Domains of third-party addresses embedded in the bundled CPython /
-# OpenSSL / Tcl-Tk binaries (contributor and project addresses, not
-# build-environment data). Personal-mail domains are not allowlisted
-# by domain; the exact third-party addresses shipped in stock CPython
-# are allowlisted by SHA-256 hash so no address is stored or printed.
+# Limited allowlist for third-party addresses confirmed to ship inside
+# the bundled CPython / OpenSSL / Tcl-Tk components (contributor and
+# project addresses, not build-environment data). There is no blanket
+# exemption for bundled content: anything not listed here, by exact
+# domain or by SHA-256 of the exact address, fails the check.
+EMAIL_ALLOW_SUFFIXES = (b"@users.noreply.github.com", b"@example.invalid",
+                        b"@example.com", b"@example.org",
+                        b"@example.net", b"@python.org")
 EMAIL_ALLOW_DOMAINS = {
     b"acm.org", b"egenix.com", b"five-d.com", b"gustaebel.de",
     b"iit.demokritos.gr", b"lemburg.com", b"lfw.org",
@@ -55,131 +66,382 @@ EMAIL_ALLOW_DOMAINS = {
     b"skippinet.com.au", b"sprymix.com", b"sweetapp.com",
     b"users.sourceforge.net", b"www.bogus.net", b"zen.co.uk",
 }
+# SHA-256 of exact third-party addresses in the stock CPython standard
+# library, so no address itself is stored in this file or printed.
 EMAIL_ALLOW_HASHES = {
+    "0b84fb44c13177475e625312dec2e51184be1b2d849e127f3fa345f0fce0babf",
+    "0ea5e84a8d854b468580f3a1a44472eaf26fe278dae0bb82d72085904bbd6662",
+    "109727c97def23b79ffc4bc8e781cea59cada195906c8e4c53a5c7869bd69a62",
+    "12864d26cacec3e7edd87a7bc953442398a4e757b7f62dcc5e8c54b33315890b",
+    "12bd096736a8f16cf48c60e07fd645fa62a0b8cf5c6811f7de98c528d0f775a3",
+    "27c16834e99fcbbbd95451e671215825ee520892768fff8fc27b5ad4c7f878a5",
+    "35437ccc5b4f87f41bb3785e2ed7276bfdc1c8ffe9179a8371da19ceeff09341",
+    "35e423c6d3410924e2168240072f2deee54965efe9ce0790f049f2a2ac64a963",
+    "399817cef839f08a04abcc84db161de67ba8d6594addcfc384918ff6d8ef323d",
+    "4eca063c8e9edb985c95f69d2ab8b30a2dcc57f985cd1c69e41aa6ceb2bdb391",
+    "55ab4cb5bb18af47b75e4039af2efd6b64a861f10e1804abde4253ede55bdf25",
+    "5c15278ec9813492a956b578cdced1b6f27209b6b7e37e0456b465be32ecd9e4",
+    "5ed13b4750654e5832084ed5842898b31a48adb484e821cd9b824accc04185b0",
+    "5f715f225d14aa3bb0f8086f909b5f2443962c496b4b8a9890375e15dac6d213",
+    "603f12c91a59b33f914f19159c0ef79087f6ea6dd3ac4daafd99f92880294e3e",
+    "633c869dfeddba620fc37d10b4fda45133e38bcce994ea58b0b85a770c7c476a",
+    "67837a138ef05085bd4f88497c100e14b2ef560508e41d0ef2ee0f0932824c46",
+    "692412c5204b9d178b962e1d6de8ab2eff0d39f127f127bc8271f7e008a72787",
     "62c7b1d40e2a2b8250d4669ed0546bf4fc666185685fa644b4302f2084edd89b",
+    "714c237f9ba76cb5dcae7d8eca4f0f8b1c80d4a10384a646b8104a7cacd8b968",
+    "73e3c1941106d2b6725106af750789d07134e7ac41806f1622806dc497a3dae1",
+    "761b64f4b1ce7e9e265cda9d8543026441c0430a0ddd28084f3992f8291d5090",
+    "76665564ff96c20768863401574446842d6f1faa27a701f00f540c13c8baee3b",
+    "79527bd90d4cbee1a94174159981fd107dc144cf5a12a1990c838ddc2b965107",
+    "7e8244c7f002b91d898dbf390ef46a9d8a899dda8e6396f64a9b8a0015c239d7",
+    "84092f957e9c1e14ceb6fa0caa7969e2516d4610e784ed2187bce3b9ad5b69b0",
+    "865e04c2b4ad9e55ed8b0a152123d5af7a23e4e8cb60dc6176f61f74f72a9b71",
+    "8aebd71a42a31f63c91a51649f97aa100f4f521d8269c6de4eeaef242acb4a6a",
+    "91be0b64f8a56d0e4de0039be6d0c8d93e33ff533f70ada8e07a9f9fafeb7ccf",
     "92efe35f454c518456042c90a1d4609da8741581469d4bc92c4f34648cbdbeba",
+    "9d1d1371667de1c641b7c6c3ab7b6e78b97c927345f2e39038c0f0016e384387",
+    "a203460c884c4ca203617cf2b373ae6de0082c7143b373e5b502c67678ccc77c",
+    "a2e661f1ae12ea8f606fe23cb35f001c9bbcffc48dc05b1a34660590ceedf34b",
+    "b0983d2332ff7e2b19d66922987905f9b714d9a1f64b2839255b35fd246e5a25",
+    "baae62610cdad55e95ed195166a4039759424dae4fa1c89498e673cca66b1908",
+    "bc82175b1e2e5cab7650273c9d9d7548032544c3be71130310b00a94f651c537",
+    "bd208aafb7b23652ecb387a003daa66552cd7309ec5fad4789198716a4c0bb0b",
+    "c4bda6a4039dbdfcd4db84cf2fb56b39ff0036cb17a33a85f2d8204c86af9a89",
+    "c8db6082078b39a36fc7ba578121770a7e80752ae84f9333c0b547ca9fe8b6ed",
+    "ccda4c1b316a6ee9c04aa12ea5477e27c5f5e65b1c86632848bb99c14f3279b7",
+    "d1b6a703ea89b35a7ca7b5ccdcc373bacb308f4518c621feb6f0916e694e4692",
+    "d62088ad3554ca0f7cdc0965dc37f11929fa3b53a3f4172c5e3f2efc6595d04b",
+    "d909ddbe44fa43bda473dc584ec501b6b3016fd418fc39c78d5836c7419376b0",
+    "db3832f5f2229ed5d55e887bc5182b640c987c75d8464b6f250825d558dc4fdd",
+    "e05a973519497e4a1e850e224b31ae5aa2471494a4d3786d5e2ff4a2b9604b0d",
+    "e880d75c37b05a676d801c372bd001596c5b98cea89166ea4c77e711383f6326",
+    "f12d63b81504382bafbf21916a122202effd116fcf39881fc75276b33804b98f",
+    "f55940e859becf0a4e4639295917c6db13eae71099196343eff3a7c31bce887c",
+    "f98715f0226e76a4b8d821b14e6d0c5ed8022d406e711772ed4f161ad96407d6",
 }
 
+COOKIE_MAGIC = b"MEI\x0c\x0b\x0a\x0b\x0e"
+MAX_DEPTH = 6
 
-def scan(data, findings, bundled=False):
+
+class InspectionError(ValueError):
+    """A container could not be parsed, or required content is missing."""
+
+
+def _stats():
+    return {"files": 0, "zips": 0, "carchives": 0, "pyz": 0, "modules": 0,
+            "sysconfigdata_modules": 0, "parse_failures": 0}
+
+
+def scan(data, findings):
     for category, pattern in PATTERNS:
         for match in pattern.finditer(data):
             if category == "home_path":
                 if match.group(1).lower() in NEUTRAL_USERS:
                     continue
-            elif match.group(0).lower().endswith(EMAIL_ALLOW):
-                continue
-            elif category == "email" and (
-                    match.group(0).rsplit(b"@", 1)[1].lower()
-                    in EMAIL_ALLOW_DOMAINS
-                    or hashlib.sha256(match.group(0).lower()).hexdigest()
-                    in EMAIL_ALLOW_HASHES):
-                continue
-            if category == "email" and bundled:
-                findings["email_bundled"] = findings.get("email_bundled", 0) + 1
-                continue
+            else:
+                address = match.group(0).lower()
+                if address.endswith(EMAIL_ALLOW_SUFFIXES):
+                    continue
+                if address.rsplit(b"@", 1)[1] in EMAIL_ALLOW_DOMAINS:
+                    continue
+                if hashlib.sha256(address).hexdigest() in EMAIL_ALLOW_HASHES:
+                    continue
             findings[category] = findings.get(category, 0) + 1
 
 
-def scan_zip(data, findings, depth=0):
-    if depth > 4:
-        raise ValueError("zip nesting too deep")
-    with zipfile.ZipFile(io.BytesIO(data)) as archive:
-        for info in archive.infolist():
-            member = archive.read(info)
-            scan(member, findings, bundled=True)
-            if zipfile.is_zipfile(io.BytesIO(member)):
-                scan_zip(member, findings, depth + 1)
-            scan_pyz(member, findings)
+def _pyinstaller_readers():
+    try:
+        from PyInstaller.archive.readers import CArchiveReader, ZlibArchiveReader
+    except Exception:
+        return None, None
+    return CArchiveReader, ZlibArchiveReader
 
 
-def scan_pyz(data, findings):
-    """Scan a PyInstaller PYZ archive; return True if it was one."""
-    if len(data) < 12 or data[:4] != b"PYZ\x00":
-        return False
+def _scan_pyz_reader(reader, findings, stats):
+    """Scan every module and package in an opened PYZ reader."""
+    stats["pyz"] += 1
+    for name, entry in reader.toc.items():
+        kind = entry[0]
+        if kind == 3:  # namespace package: no data blob
+            continue
+        try:
+            data = reader.extract(name, raw=True)
+        except Exception as error:
+            stats["parse_failures"] += 1
+            raise InspectionError(
+                f"PYZ module could not be extracted ({type(error).__name__})")
+        if data is None:
+            stats["parse_failures"] += 1
+            raise InspectionError("PYZ module had no data")
+        stats["modules"] += 1
+        if name.startswith("_sysconfigdata"):
+            stats["sysconfigdata_modules"] += 1
+        scan(data, findings)
+
+
+def _scan_pyz_manual(data, findings, stats):
+    if len(data) < 12:
+        raise InspectionError("PYZ archive too short")
     toc_offset = struct.unpack("!i", data[8:12])[0]
     if not 12 <= toc_offset < len(data):
-        raise ValueError("PYZ table of contents out of range")
-    toc = marshal.loads(data[toc_offset:])
-    for _name, (kind, offset, length) in toc:
+        raise InspectionError("PYZ table of contents out of range")
+    try:
+        toc = marshal.loads(data[toc_offset:])
+    except Exception as error:
+        raise InspectionError(
+            f"PYZ table of contents unparseable ({type(error).__name__})")
+    stats["pyz"] += 1
+    for name, (kind, offset, length) in toc:
+        if kind == 3:  # namespace package: no data blob
+            continue
         entry = data[offset:offset + length]
-        if kind == 0:  # compressed module
+        if len(entry) != length:
+            stats["parse_failures"] += 1
+            raise InspectionError("PYZ module out of range")
+        try:
             entry = zlib.decompress(entry)
-        scan(entry, findings, bundled=True)
-    return True
+        except Exception as error:
+            stats["parse_failures"] += 1
+            raise InspectionError(
+                f"PYZ module could not be decompressed ({type(error).__name__})")
+        stats["modules"] += 1
+        if str(name).startswith("_sysconfigdata"):
+            stats["sysconfigdata_modules"] += 1
+        scan(entry, findings)
 
 
-def scan_carchive(data, findings):
-    """Scan a PyInstaller CArchive (one-file executable); True if it was one."""
-    cookie_magic = b"MEI\x0c\x0b\x0a\x0b\x0e"
-    pos = data.rfind(cookie_magic)
-    if pos < 0:
+def scan_pyz_bytes(data, findings, stats):
+    """Scan a standalone PYZ archive held in memory."""
+    _carchive_reader, zlib_reader = _pyinstaller_readers()
+    if zlib_reader is None:
+        _scan_pyz_manual(data, findings, stats)
+        return
+    with tempfile.NamedTemporaryFile(suffix=".pyz") as handle:
+        handle.write(data)
+        handle.flush()
+        try:
+            reader = zlib_reader(handle.name, 0)
+        except Exception as error:
+            stats["parse_failures"] += 1
+            raise InspectionError(
+                f"PYZ archive unparseable ({type(error).__name__})")
+        _scan_pyz_reader(reader, findings, stats)
+
+
+def _cookie_plausible(data):
+    """True if a trailing MEI cookie looks like a real CArchive cookie."""
+    pos = data.rfind(COOKIE_MAGIC)
+    if pos < 0 or pos + 88 > len(data):
         return False
-    # Cookie: magic(8) pkg_len(4) toc_offset(4) toc_len(4) py_version(4)
-    # pylib_name(64), big-endian. Older cookies omit pylib_name.
     pkg_len, toc_offset, toc_len = struct.unpack("!III", data[pos + 8:pos + 20])
-    if not (0 < pkg_len <= len(data) and toc_offset + toc_len <= pkg_len):
-        return False
-    start = len(data) - pkg_len
+    pylib = data[pos + 24:pos + 88].split(b"\x00")[0]
+    return (0 < pkg_len <= pos + 88 and toc_offset + toc_len <= pkg_len
+            and bool(pylib) and all(32 <= byte < 127 for byte in pylib))
+
+
+def _scan_carchive_manual(data, findings, stats, depth):
+    pos = data.rfind(COOKIE_MAGIC)
+    pkg_len, toc_offset, toc_len = struct.unpack("!III", data[pos + 8:pos + 20])
+    start = pos + 88 - pkg_len
     toc = data[start + toc_offset:start + toc_offset + toc_len]
+    if len(toc) != toc_len:
+        raise InspectionError("CArchive table of contents out of range")
+    stats["carchives"] += 1
+    pyz_seen = 0
     offset = 0
     while offset + 18 <= len(toc):
         entry_len, entry_pos, comp_len, _raw_len, flag, kind = struct.unpack(
             "!IIiiBc", toc[offset:offset + 18])
-        if entry_len < 18 or kind not in b"bszxod" or comp_len < 0:
-            if offset == 0:
-                return False  # MEI magic inside an ordinary binary
-            raise ValueError("CArchive entry out of range")
+        if entry_len < 18 or offset + entry_len > len(toc) or comp_len < 0:
+            stats["parse_failures"] += 1
+            raise InspectionError("CArchive entry out of range")
         name = toc[offset + 18:offset + entry_len].split(b"\x00")[0]
         entry = data[start + entry_pos:start + entry_pos + comp_len]
+        if len(entry) != comp_len:
+            stats["parse_failures"] += 1
+            raise InspectionError("CArchive entry truncated")
         if flag:
-            entry = zlib.decompress(entry)
-        scan(entry, findings, bundled=True)
+            try:
+                entry = zlib.decompress(entry)
+            except Exception as error:
+                stats["parse_failures"] += 1
+                raise InspectionError(
+                    f"CArchive entry could not be decompressed ({type(error).__name__})")
         if kind == b"z" or name.lower().endswith(b".pyz"):
-            if not scan_pyz(entry, findings):
-                raise ValueError("PYZ entry could not be parsed")
-        if zipfile.is_zipfile(io.BytesIO(entry)):
-            scan_zip(entry, findings)
+            if entry[:4] != b"PYZ\x00":
+                stats["parse_failures"] += 1
+                raise InspectionError("embedded PYZ could not be parsed")
+            scan_pyz_bytes(entry, findings, stats)
+            pyz_seen += 1
+        else:
+            scan_bytes(entry, name.decode("utf-8", "replace"),
+                       findings, stats, depth + 1)
         offset += entry_len
-    return True
+    if offset != len(toc):
+        stats["parse_failures"] += 1
+        raise InspectionError("CArchive table of contents malformed")
+    return pyz_seen
 
 
-def inspect(path):
+def scan_carchive_bytes(data, findings, stats, depth=0):
+    """Scan a PyInstaller executable; return the embedded PYZ count."""
+    carchive_reader, _zlib_reader = _pyinstaller_readers()
+    if carchive_reader is None:
+        return _scan_carchive_manual(data, findings, stats, depth)
+    with tempfile.NamedTemporaryFile(suffix=".bin") as handle:
+        handle.write(data)
+        handle.flush()
+        try:
+            reader = carchive_reader(handle.name)
+        except Exception as error:
+            stats["parse_failures"] += 1
+            raise InspectionError(
+                f"CArchive unparseable ({type(error).__name__})")
+        stats["carchives"] += 1
+        pyz_seen = 0
+        for name, entry in reader.toc.items():
+            typecode = entry[4]
+            if typecode == "z" or name.lower().endswith(".pyz"):
+                try:
+                    embedded = reader.open_embedded_archive(name)
+                except Exception as error:
+                    stats["parse_failures"] += 1
+                    raise InspectionError(
+                        f"embedded PYZ could not be opened ({type(error).__name__})")
+                _scan_pyz_reader(embedded, findings, stats)
+                pyz_seen += 1
+                continue
+            try:
+                payload = reader.extract(name)
+            except Exception as error:
+                stats["parse_failures"] += 1
+                raise InspectionError(
+                    f"CArchive entry could not be extracted ({type(error).__name__})")
+            scan_bytes(payload, name, findings, stats, depth + 1)
+        return pyz_seen
+
+
+def _is_executable(name, data):
+    # Only the frozen entry executable must carry a CArchive/PYZ: the
+    # Windows .exe and the macOS bundle's Contents/MacOS binary. Other
+    # Mach-O/PE binaries in the bundle are shared libraries and are
+    # plain-scanned.
+    lowered = name.lower()
+    if lowered.endswith(".exe"):
+        return True
+    return "/contents/macos/" in "/" + lowered.replace("\\", "/")
+
+
+def scan_bytes(data, name, findings, stats, depth=0):
+    """Recursively scan one file or container member."""
+    if depth > MAX_DEPTH:
+        stats["parse_failures"] += 1
+        raise InspectionError("container nesting too deep")
+    lowered = name.lower()
+    if zipfile.is_zipfile(io.BytesIO(data)):
+        stats["zips"] += 1
+        try:
+            with zipfile.ZipFile(io.BytesIO(data)) as archive:
+                for info in archive.infolist():
+                    if info.is_dir():
+                        continue
+                    try:
+                        member = archive.read(info)
+                    except Exception as error:
+                        stats["parse_failures"] += 1
+                        raise InspectionError(
+                            f"zip member unreadable ({type(error).__name__})")
+                    scan_bytes(member, info.filename, findings, stats,
+                               depth + 1)
+        except InspectionError:
+            raise
+        except Exception as error:
+            stats["parse_failures"] += 1
+            raise InspectionError(
+                f"zip archive unparseable ({type(error).__name__})")
+        return
+    if lowered.endswith(".zip"):
+        stats["parse_failures"] += 1
+        raise InspectionError("unparseable zip container")
+    if data[:4] == b"PYZ\x00" or lowered.endswith(".pyz"):
+        if data[:4] != b"PYZ\x00":
+            stats["parse_failures"] += 1
+            raise InspectionError("unparseable PYZ container")
+        scan_pyz_bytes(data, findings, stats)
+        return
+    if _cookie_plausible(data):
+        pyz_seen = scan_carchive_bytes(data, findings, stats, depth)
+        scan(data, findings)
+        if _is_executable(name, data) and pyz_seen == 0:
+            stats["parse_failures"] += 1
+            raise InspectionError("executable has no embedded PYZ")
+        return
+    if _is_executable(name, data):
+        # A frozen executable without a readable CArchive/PYZ cannot be
+        # verified; never let it pass on a plain scan alone. Shared
+        # libraries (.dylib/.so/.dll) are not executables here and are
+        # plain-scanned below.
+        stats["parse_failures"] += 1
+        raise InspectionError("executable CArchive/PYZ not found")
+    scan(data, findings)
+
+
+def inspect(path, require_frozen=False):
     findings = {}
+    stats = _stats()
     files = [path] if path.is_file() else sorted(
         p for p in path.rglob("*") if p.is_file())
     if not files:
-        raise ValueError("no files to inspect")
-    for file in files:
-        data = file.read_bytes()
-        if zipfile.is_zipfile(io.BytesIO(data)):
-            scan_zip(data, findings)
-        elif file.suffix.lower() == '.zip':
-            raise ValueError(f'unparseable container: {file.name}')
-        elif file.suffix.lower() == '.pyz':
-            if not scan_pyz(data, findings):
-                raise ValueError(f'unparseable container: {file.name}')
-        else:
-            is_container = scan_pyz(data, findings) or scan_carchive(data, findings)
-            scan(data, findings, bundled=is_container or b"\x00" in data[:4096])
-    return findings, len(files)
+        raise InspectionError("no files to inspect")
+    try:
+        for file in files:
+            stats["files"] += 1
+            scan_bytes(file.read_bytes(), str(file), findings, stats)
+    except InspectionError as error:
+        error.findings = findings
+        error.stats = stats
+        raise
+    if require_frozen:
+        missing = []
+        if stats["carchives"] == 0:
+            missing.append("carchive")
+        if stats["pyz"] == 0:
+            missing.append("pyz")
+        if stats["modules"] == 0:
+            missing.append("modules")
+        if missing:
+            stats["parse_failures"] += 1
+            raise InspectionError(
+                "required frozen content not inspected: " + ",".join(missing))
+    return findings, stats
+
+
+def _summary(findings, stats):
+    parts = [f"{key}={stats[key]}" for key in
+             ("files", "zips", "carchives", "pyz", "modules",
+              "sysconfigdata_modules", "parse_failures")]
+    parts += [f"{key}={value}" for key, value in sorted(findings.items())]
+    return ", ".join(parts)
 
 
 def main(argv):
     if len(argv) != 2:
         print("usage: check_artifact.py <artifact path>", file=sys.stderr)
         return 2
+    findings, stats = {}, _stats()
     try:
-        findings, count = inspect(Path(argv[1]))
+        findings, stats = inspect(Path(argv[1]), require_frozen=True)
     except Exception as error:  # parse failure must stop distribution
-        print(f"::error::artifact check: FAILED (unparseable: {type(error).__name__}: {error})")
+        findings = getattr(error, "findings", findings)
+        stats = getattr(error, "stats", stats)
+        print(f"::error::artifact check: FAILED "
+              f"({type(error).__name__}: {error}; {_summary(findings, stats)})")
         return 1
-    failures = {k: v for k, v in findings.items() if k != "email_bundled"}
-    if failures:
-        summary = ", ".join(f"{k}={v}" for k, v in sorted(failures.items()))
-        print(f"::error::artifact check: FAILED ({summary})")
+    if findings:
+        print(f"::error::artifact check: FAILED ({_summary(findings, stats)})")
         return 1
-    print(f"artifact check: OK ({count} files)")
+    print(f"artifact check: OK ({_summary(findings, stats)})")
     return 0
 
 

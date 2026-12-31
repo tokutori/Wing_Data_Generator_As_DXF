@@ -15,16 +15,45 @@ import check_artifact  # noqa: E402
 
 
 def make_pyz(modules):
+    # modules: name -> payload, or name -> (kind, payload).
+    # kind 0 = module, 1 = package, 3 = namespace package.
     body = bytearray(b'PYZ\x00' + b'\x00' * 8)
     toc = []
     for name, payload in modules.items():
+        kind, payload = payload if isinstance(payload, tuple) else (0, payload)
+        if kind == 3:
+            toc.append((name, (3, len(body), 0)))
+            continue
         compressed = zlib.compress(payload)
-        toc.append((name, (0, len(body), len(compressed))))
+        toc.append((name, (kind, len(body), len(compressed))))
         body += compressed
     toc_offset = len(body)
     body += marshal.dumps(toc)
     body[8:12] = struct.pack('!i', toc_offset)
     return bytes(body)
+
+
+def make_carchive(entries):
+    # entries: name -> (typecode, payload); builds a minimal PyInstaller
+    # CArchive appended to a fake executable header.
+    body = bytearray()
+    toc = bytearray()
+    for name, (typecode, payload) in entries.items():
+        # PyInstaller stores the embedded PYZ uncompressed so that
+        # open_embedded_archive can seek into it directly.
+        compressed = payload if typecode == 'z' else zlib.compress(payload)
+        entry_len = 18 + len(name) + 1
+        entry_len += (-entry_len) % 16
+        toc += struct.pack('!IIiiBc', entry_len, len(body), len(compressed),
+                           len(payload), 0 if typecode == 'z' else 1,
+                           typecode.encode())
+        toc += name.encode() + b'\x00' * (entry_len - 18 - len(name))
+        body += compressed
+    pkg_len = len(body) + len(toc) + 88
+    cookie = struct.pack('!8sIIII64s', b'MEI\x0c\x0b\x0a\x0b\x0e',
+                         pkg_len, len(body), len(toc), 313,
+                         b'libpython3.13.dylib')
+    return b'FAKE-EXECUTABLE-HEADER' + bytes(body) + bytes(toc) + cookie
 
 
 class ArtifactCheckTests(unittest.TestCase):
@@ -59,6 +88,61 @@ class ArtifactCheckTests(unittest.TestCase):
     def test_unparseable_zip_fails(self):
         with self.assertRaises(Exception):
             self.inspect_bytes('bad.zip', b'PK\x03\x04broken')
+
+    def test_home_path_in_sysconfigdata_inside_zip_executable_is_found(self):
+        # Real-build equivalent: distribution ZIP -> .app executable ->
+        # CArchive -> PYZ -> _sysconfigdata module with a home path.
+        pyz = make_pyz({
+            '_sysconfigdata__darwin_darwin':
+                b"p = '" + b'/' + b"Users/fictional-builder/.local/python'\n",
+            'wing_dxf.gui': b'x = 1\n',
+        })
+        exe = make_carchive({'PYZ.pyz': ('z', pyz)})
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, 'w') as z:
+            z.writestr('WingDXF.app/Contents/MacOS/WingDXF', exe)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'WingDXF-macos-arm64.zip'
+            path.write_bytes(buf.getvalue())
+            findings, stats = check_artifact.inspect(path, require_frozen=True)
+        self.assertEqual(findings.get('home_path'), 1)
+        self.assertEqual(stats['carchives'], 1)
+        self.assertEqual(stats['pyz'], 1)
+        self.assertEqual(stats['sysconfigdata_modules'], 1)
+        self.assertGreaterEqual(stats['modules'], 2)
+
+    def test_embedded_email_in_pyz_package_is_found(self):
+        pyz = make_pyz({
+            'some_package': (1, b"contact = 'fictional-person@" + b"fictional-mail.invalid-domain.com'\n"),
+            'some_package.sub': b'x = 1\n',
+            'namespace_pkg': (3, b''),
+        })
+        findings = self.inspect_bytes('PYZ.pyz', pyz)
+        self.assertEqual(findings.get('email'), 1)
+
+    def test_unparseable_pyz_fails(self):
+        with self.assertRaises(Exception):
+            self.inspect_bytes('PYZ.pyz', b'PYZ\x00' + b'\x00' * 4
+                               + struct.pack('!i', 9999) + b'junk')
+
+    def test_executable_without_pyz_fails(self):
+        exe = make_carchive({'data.txt': ('x', b'hello\n')})
+        with self.assertRaises(Exception):
+            self.inspect_bytes('WingDXF.exe', exe)
+
+    def test_executable_without_carchive_fails(self):
+        with self.assertRaises(Exception):
+            self.inspect_bytes('WingDXF.exe', b'MZ' + b'\x00' * 128)
+
+    def test_require_frozen_rejects_plain_zip(self):
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, 'w') as z:
+            z.writestr('mod.py', 'x = 1\n')
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'plain.zip'
+            path.write_bytes(buf.getvalue())
+            with self.assertRaises(Exception):
+                check_artifact.inspect(path, require_frozen=True)
 
 
 if __name__ == '__main__':

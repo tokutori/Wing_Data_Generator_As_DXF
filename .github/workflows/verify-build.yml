@@ -25,7 +25,7 @@ jobs:
           - target: macos-arm64
             runner: macos-latest
             architecture: arm64
-            artifact: wing_dxf/results/app/macos-arm64/dist/翼DXF.app
+            artifact: wing_dxf/results/app/macos-arm64/WingDXF-macos-arm64.zip
     env:
       PYTHONUTF8: '1'
     steps:
@@ -46,6 +46,18 @@ jobs:
       - name: Verify frozen app with a CSV and JSON batch
         timeout-minutes: 5
         run: python -m wing_dxf.build_app --verify
+      # Create the same final artifact as the Release workflow (macOS
+      # ZIP / Windows EXE) and inspect that, with the same Python and
+      # PyInstaller that built it. Nothing is uploaded.
+      - name: Archive macOS application
+        if: matrix.target == 'macos-arm64'
+        shell: bash
+        run: |
+          output="wing_dxf/results/app/macos-arm64"
+          app="$output/dist/翼DXF.app"
+          test "$(lipo -archs "$app/Contents/MacOS/翼DXF")" = arm64
+          codesign --verify --deep --strict "$app"
+          ditto -c -k --sequesterRsrc --keepParent "$app" "$output/WingDXF-macos-arm64.zip"
       - name: Inspect artifact for personal data
         timeout-minutes: 5
         run: python tools/check_artifact.py "${{ matrix.artifact }}"

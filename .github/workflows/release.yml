@@ -92,6 +92,8 @@ jobs:
           test "$(lipo -archs "$app/Contents/MacOS/翼DXF")" = arm64
           codesign --verify --deep --strict "$app"
           ditto -c -k --sequesterRsrc --keepParent "$app" "$output/WingDXF-macos-arm64.zip"
+      # Inspect the final ZIP/EXE before upload, with the same Python
+      # and PyInstaller that built it; failure stops the release.
       - name: Inspect artifact for personal data
         timeout-minutes: 5
         run: python tools/check_artifact.py "${{ matrix.artifact }}"

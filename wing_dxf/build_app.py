@@ -1,14 +1,17 @@
 """Build and verify the standalone Wing DXF app on its target platform."""
 
 import argparse
+import importlib
 from importlib.metadata import PackageNotFoundError, version
 import json
 import os
 from pathlib import Path
 import platform
+import re
 import struct
 import subprocess
 import sys
+import sysconfig
 import tempfile
 
 
@@ -48,6 +51,42 @@ def _example_destination(example):
     return Path('wing_dxf/examples') / Path(example).parent
 
 
+# Split literals so the pattern itself is not a home path in the tree.
+_HOME_PATH = re.compile(
+    '(?:/' + 'Users/[^/\\s\'"]+|/' + 'home/[^/\\s\'"]+'
+    '|[A-Za-z]:\\\\' + 'Users\\\\[^\\\\\\s\'"]+)')
+
+
+def _sanitize_value(value):
+    if isinstance(value, str):
+        return _HOME_PATH.sub('/build', value)
+    if isinstance(value, (list, tuple)):
+        return type(value)(_sanitize_value(item) for item in value)
+    if isinstance(value, dict):
+        return {key: _sanitize_value(item) for key, item in value.items()}
+    return value
+
+
+def _write_sanitized_sysconfigdata(directory):
+    """Write a copy of the sysconfig data module with home paths removed.
+
+    The stock _sysconfigdata module records the Python build
+    environment's home directory (for example a uv-managed interpreter
+    under the builder's home), and PyInstaller freezes it verbatim.
+    HOME redirection cannot change data already present in that module,
+    so the build supplies a sanitized replacement module ahead of the
+    standard library on the analysis path.
+    """
+    name = sysconfig._get_sysconfigdata_name()
+    module = importlib.import_module(name)
+    variables = _sanitize_value(dict(module.build_time_vars))
+    path = Path(directory) / (name + '.py')
+    path.write_text(
+        '# Sanitized at build time: build-environment home paths removed.\n'
+        f'build_time_vars = {variables!r}\n', encoding='utf-8')
+    return name
+
+
 def _build(output, name, platform_options):
     requirements = PACKAGE / 'requirements-build.txt'
     expected = requirements.read_text(encoding='utf-8').strip()
@@ -83,9 +122,16 @@ def _build(output, name, platform_options):
     # Keep build-environment personal paths out of the frozen artifact:
     # point home-directory variables at a neutral directory and drop the
     # user name, so embedded modules cannot record the builder's home.
+    # The stock _sysconfigdata module already contains the Python build
+    # environment's home path, so also supply a sanitized replacement
+    # module ahead of the standard library on the analysis path.
     env = {k: v for k, v in os.environ.items()
            if k not in ('USER', 'USERNAME', 'LOGNAME')}
-    with tempfile.TemporaryDirectory(prefix='wingdxf-build-home-') as home:
+    with tempfile.TemporaryDirectory(prefix='wingdxf-build-home-') as home, \
+            tempfile.TemporaryDirectory(prefix='wingdxf-sysconfig-') as cleaned:
+        module_name = _write_sanitized_sysconfigdata(cleaned)
+        command[command.index('--paths') + 1:command.index('--paths') + 1] = [
+            '--paths', cleaned, '--hidden-import', module_name]
         env.update(HOME=home, USERPROFILE=home, PYTHONDONTWRITEBYTECODE='1')
         subprocess.run(command, cwd=PROJECT, check=True, env=env)
 
