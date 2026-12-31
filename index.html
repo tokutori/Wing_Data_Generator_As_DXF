@@ -5,12 +5,13 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; connect-src 'self'; worker-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
 <title>翼データ自動生成ソフト</title>
 <script src="theme.js?v=2"></script>
-<link rel="stylesheet" href="style.css?v=12">
+<link rel="stylesheet" href="style.css?v=13">
 <link rel="icon" href="mark.svg">
 <script defer src="runtime/fflate.js"></script>
 <script defer src="measure.js"></script>
 <script defer src="app.js?v=6"></script>
-<script defer src="settings-ui.js"></script>
+<script defer src="cad.js"></script>
+<script defer src="settings-ui.js?v=2"></script>
 <header><h1><img src="mark.svg" width="42" alt="">翼データ自動生成ソフト</h1><nav>
 <a href="https://tokutori.github.io/Wing_Design_Tools/" target="_blank" rel="noopener" aria-label="ソフト一覧を新しいタブで開く">ソフト一覧 ↗</a>
 <a href="https://github.com/tokutori/Wing_Data_Generator_As_DXF/blob/main/wing_dxf/INPUT_SPEC.md">入力仕様 ↗</a>
@@ -34,7 +35,7 @@
 <div><button id="register">JSONを登録</button> <button id="forget" hidden>解除</button></div></div>
 <input type="file" accept=".json" id="settingsFile" hidden>
 <div id="registered" role="status">未登録</div>
-<button id="editSettings">基本データを編集</button>
+<button id="editSettings">基本データを編集（図面・寸法）</button>
 </div>
 <div id="drop">
 <svg width="38" height="38" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M16 22V4m-7 7 7-7 7 7M4 19v8h24v-8"/></svg>
@@ -66,6 +67,7 @@
 </div>
 </div>
 <div id="meter" hidden>
+<button id="editDrawing">図面を編集</button>
 <div class="modes" role="group" aria-label="計測モード">
 <strong>計測</strong>
 <button data-mode="move" aria-pressed="true">移動</button>
@@ -95,6 +97,7 @@
 <div class="tips" id="tips" popover="auto" role="region" aria-labelledby="tips-title">
 <div class="row"><strong id="tips-title">初めて使う場合・入力のヒント</strong><button popovertarget="tips" popovertargetaction="hide" aria-label="ヒントを閉じる">×</button></div>
 <p>「合成サンプルを読み込む」→「DXFを生成する」で試せます。例は架空の寸法で、刻印用の文字線を含みません。<a href="example.json" download>サンプルJSONを保存</a></p>
+<p>「図面を編集」では青い点をドラッグし、寸法表示を選ぶと数値でも調整できます。反映後はDXFを再生成してください。設定単体の作図は合成翼型を使った参考図です。</p>
 <p>「距離」は2点、「角度」は始点・頂点・終点の3点、「形状」は図形を選びます。点は頂点・円の中心・中点・線上に吸着します。Shiftを押しながらクリックすると自由点になります。Escで移動に戻ります。計測線は保存されません。</p>
 <p>図面は＋／−またはホイールで拡大縮小できます。拡大後はドラッグか矢印キーで移動し、「全体表示」で元に戻せます。</p>
 <p>CSVでサブフォルダ内のDATを参照する場合は、相対パスを保つため「フォルダを選択」を使います。入力専用フォルダを用意してください。処理設定や寸法は自チームで指定し、異なるチームのデータは混ぜないでください。</p>
@@ -110,7 +113,21 @@
 <button data-group="design">マスター生成</button>
 <button data-group="nesting">板取り</button>
 </div>
+<div id="cadLayout">
+<div id="cadPanel">
+<div id="cadTools">
+<select id="cadPart" aria-label="編集する部品"><option value="support">補強用バルサ</option><option value="triangle">三角バルサ</option></select>
+<button id="cadUndo" disabled>元に戻す</button><button id="cadRedo" disabled>やり直す</button>
+<button id="cadMinus" aria-label="図面を縮小">−</button><button id="cadPlus" aria-label="図面を拡大">＋</button><button id="cadFit">全体表示</button>
+</div>
+<div id="cadStage"><svg id="cadDrawing" aria-label="寸法編集図"></svg>
+<div id="cadInfo"></div><div id="cadError" role="status"></div></div>
+<div id="cadValue"><span id="cadName">青い点をドラッグ、または寸法を選択</span>
+<input id="cadNumber" type="number" step="any" aria-label="選択寸法" hidden>
+<span id="cadUnit"></span></div>
+</div>
 <div id="fields"></div>
+</div>
 <div id="editorNote" role="status"></div>
 <div class="row"><button id="exportSettings">JSONを保存</button><button id="applySettings">デフォルトに登録</button></div>
 </dialog>

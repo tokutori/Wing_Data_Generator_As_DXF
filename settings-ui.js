@@ -220,6 +220,7 @@ const layout={
   ]
  }
 };
+layout.design.inputChord=['先頭リブの翼弦長','mm'];
 const dialog=$('editor'), target=$('editTarget'), owner=$('owner'), note=$('editorNote');
 const groups=[...dialog.querySelectorAll('[data-group]')];
 const unified='wing-dxf-processing-settings';
@@ -229,6 +230,7 @@ function group(key){
   for(const btn of groups)btn.setAttribute('aria-pressed',String(btn.dataset.group===key));
   for(const box of $('fields').children)box.hidden=box.id!=='group-'+key;
   $('fields').scrollTop=0;
+  cad.view(key);
 }
 for(const btn of groups)btn.onclick=()=>group(btn.dataset.group);
 function control(k,value){
@@ -260,22 +262,26 @@ function render(){
     if(btn.disabled)continue;
     const box=document.createElement('div');box.id='group-'+key;
     for(const [k,[title,unit]] of Object.entries(layout[key])){
+      if(k==='inputChord'&&!doc.ribs?.[0]?.airfoil)continue;
       if(doc.kind!==unified&&doc.kind!==request&&!(k in values))continue;
-      const row=document.createElement('label'),input=control(k,values?.[k]);
+      const row=document.createElement('label'),input=control(k,k==='inputChord'?doc.ribs[0].chord_mm:values?.[k]);
       const suffix=document.createElement('span');suffix.textContent=unit;
       row.append(title,input,suffix);
       box.append(row);
     }
     $('fields').append(box);
   }
+  cad.start(doc,layout);
   group(groups.find(b=>!b.disabled)?.dataset.group);
-  $('applySettings').textContent=source.item?'入力に反映':'デフォルトに登録';
+  $('applySettings').textContent=source.kind==='demo'?'合成例を入力に追加':source.item?'入力に反映':'デフォルトに登録';
   note.className='';
-  note.textContent=source.item?'選択中の入力にだけ反映します。元ファイルは変更しません。':
+  note.textContent=source.kind==='demo'?'合成例の編集です。登録済み設定には影響しません。':source.item?'選択中の入力にだけ反映します。元ファイルは変更しません。':
     '登録するとこのブラウザに保存されます。入力側の個別設定が優先されます。';
 }
 target.onchange=render;
-$('editSettings').onclick=async()=>{
+$('editSettings').onclick=()=>openEditor();
+$('editDrawing').onclick=()=>openEditor($('parts').value.split('/')[0]);
+async function openEditor(folder){
   if(worker||registration){status('処理完了後に設定を編集できます。');return}
   original=saved;choices=[];
   target.replaceChildren();
@@ -292,14 +298,27 @@ $('editSettings').onclick=async()=>{
     }catch{/* Generation diagnoses malformed files. */}
   }
   if(saved)option('登録済み ／ '+saved.name,{kind:'default',data:JSON.parse(saved.text)});
+  if(!inputs.size){
+    try{
+      const data=await (await fetch('example.json')).json();
+      option('合成例で試す ／ NACA 3418',{kind:'demo',data});
+    }catch{/* Keep manual entry available offline. */}
+  }
   option('新規チーム設定',{kind:'new',data:{kind:unified,schema_version:1,processing:{}}});
-  render();dialog.showModal();
+  dialog.showModal();render();
+  const tab=({'マスターDXF':'design','CNC':'design','三角バルサ':'balsa','補強用バルサ':'balsa','板取り':'nesting'})[folder];
+  if(tab&&groups.some(b=>!b.disabled&&b.dataset.group===tab)){
+    group(tab);
+    if(folder==='三角バルサ'){
+      $('cadPart').value='triangle';cad.view(tab);
+    }
+  }
 };
 $('closeEditor').onclick=()=>dialog.close();
-dialog.onclose=()=>{task?.terminate();task=null;busy(false);choices=[];source=doc=original=null;$('fields').replaceChildren()};
+dialog.onclose=()=>{cad.stop();task?.terminate();task=null;busy(false);choices=[];source=doc=original=null;$('fields').replaceChildren()};
 function busy(value){
   for(const field of [target,$('applySettings'),$('exportSettings')])field.disabled=value;
-  $('fields').inert=$('groups').inert=value;
+  $('cadPanel').inert=$('fields').inert=$('groups').inert=value;
   owner.readOnly=value;
 }
 function serialize(){
@@ -314,6 +333,10 @@ function serialize(){
       const k=input.name,v=input.value;
       if(!input.validity.valid)throw Error(layout[key][k][0]+' を確認してください。');
       if(v===input.dataset.initial)continue;
+      if(k==='inputChord'){
+        if(!(Number(v)>0))throw Error('翼弦長は正の値を入力してください。');
+        out.ribs[0].chord_mm=Number(v);continue;
+      }
       if(v===''){
         if(values[k]!=null)delete values[k];
       }else if(input.type==='number')values[k]=Number(v);
@@ -327,7 +350,7 @@ function problem(message){busy(false);note.textContent=message;note.className='e
 function save(download){
   try{
     const data=serialize(),text=JSON.stringify(data,null,2)+'\n';
-    const name=source.item?.file.name||(source.kind==='default'?original.name:'processing.local.json');
+    const name=source.kind==='demo'?'example.json':source.item?.file.name||(source.kind==='default'?original.name:'processing.local.json');
     busy(true);note.className='';note.textContent='入力値を検証しています…';
     const check=task=new Worker('worker.js?v=4');
     check.onerror=()=>{check.terminate();problem('設定を検証できませんでした。')};
@@ -342,6 +365,10 @@ function save(download){
         link.download=name;link.href=URL.createObjectURL(file);link.click();
         setTimeout(()=>URL.revokeObjectURL(link.href),30000);
         note.textContent='JSONを書き出しました。設定にはまだ反映していません。';return;
+      }
+      if(source.kind==='demo'){
+        if(inputs.size)return problem('入力が変わりました。開き直してください。');
+        add([file],true);dialog.close();return;
       }
       if(source.item){
         if(inputs.get(source.item.path)!==source.item)return problem('入力が変わりました。開き直してください。');

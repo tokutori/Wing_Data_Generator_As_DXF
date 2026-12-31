@@ -131,3 +131,45 @@ footer{justify-content:center;flex-wrap:wrap;gap:4px 14px;padding:7px;border-top
 #editor #fields label{grid-template-columns:1fr 26% 34px;font-size:13px;padding:4px;border-bottom:1px solid var(--edge)}
 #editorNote{font-size:13px;overflow:auto;max-height:15vh;overflow-wrap:anywhere}
 #applySettings{background:var(--accent);color:var(--ink)}
+
+/* Parametric drawing and the matching fields share one edit transaction. */
+#editor{width:min(1460px,97vw);height:min(960px,95dvh)}
+#cadLayout{display:grid;grid-template-columns:minmax(0,1fr) minmax(290px,30%);gap:12px;flex:1;min-height:320px}
+#cadPanel{display:flex;flex-direction:column;gap:6px;min-width:0}
+#cadTools,#cadValue{display:flex;align-items:center;flex-wrap:wrap;gap:5px;font-size:13px}
+#cadTools button,#cadTools select{width:auto;font:inherit;padding:4px 8px}
+#cadStage{position:relative;flex:1;min-height:220px;border:1px solid var(--edge);background-color:var(--base);background-image:linear-gradient(var(--grid) 1px,transparent 1px),linear-gradient(90deg,var(--grid) 1px,transparent 1px);background-size:22px 22px}
+#cadDrawing{position:absolute;inset:24px 0 0;width:100%;height:calc(100% - 24px);touch-action:none;user-select:none;cursor:grab;fill:none;stroke:var(--strong);stroke-width:1.4}
+#cadDrawing:active{cursor:grabbing}
+#cadInfo,#cadError{position:absolute;top:4px;left:6px;right:6px;font-size:12px;color:var(--muted);pointer-events:none}
+#cadError:not(:empty){top:30px;color:var(--error);background:var(--panel);max-height:60%;overflow:auto;pointer-events:auto;padding:6px;overflow-wrap:anywhere}
+#cadDrawing.outdated{opacity:.3}
+#cadDrawing .outer{stroke:var(--muted);opacity:.5}
+#cadDrawing .guide{stroke:var(--link);stroke-dasharray:5 4;stroke-width:1}
+#cadDrawing .hole{stroke:var(--warning)}
+#cadDrawing .leader{stroke:var(--accent);stroke-width:1;pointer-events:none}
+#cadDrawing .dimension{font:600 12px system-ui;stroke:var(--base);stroke-width:5;paint-order:stroke;fill:var(--link);text-anchor:middle;dominant-baseline:middle;cursor:pointer}
+#cadDrawing .grip{fill:var(--accent);stroke:var(--base);cursor:move}
+#cadDrawing :is(.grip,.dimension):is(:hover,.active){fill:var(--warning)}
+#cadDrawing .grip:hover{stroke:var(--warning);stroke-width:3}
+#cadValue{min-height:34px;color:var(--link)}
+#editor #cadNumber{width:100px}
+#fields label.chosen{background:var(--selected)}
+@media(max-width:900px){
+ #cadLayout{display:flex;flex-direction:column;min-height:455px}
+ #cadPanel{flex:1;min-height:310px}
+ #cadTools button,#cadTools select{padding:3px;font-size:12px}
+ #editor{padding:9px;gap:5px}
+ #editor[open]{gap:6px}
+ #editor #fields{flex:none;height:125px}
+}
+#editDrawing{font-size:13px;padding:3px 8px;min-height:28px;color:var(--link)}
+#cadDrawing text{pointer-events:bounding-box}
+@media(max-width:500px){
+ #meter{gap:3px 6px}
+ .modes strong{display:none}
+ .modes{gap:2px}
+ .modes button,#editDrawing{padding-inline:4px;font-size:12px}
+ #cadLayout{min-height:435px}
+ #cadDrawing .dimension{font-size:10px}
+}
