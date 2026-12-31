@@ -346,6 +346,9 @@ def scan_bytes(data, name, findings, stats, depth=0):
                 for info in archive.infolist():
                     if info.is_dir():
                         continue
+                    if (info.external_attr >> 16) & 0o170000 == 0o120000:
+                        scan(archive.read(info), findings)
+                        continue
                     try:
                         member = archive.read(info)
                     except Exception as error:
@@ -363,11 +366,11 @@ def scan_bytes(data, name, findings, stats, depth=0):
         return
     if lowered.endswith(".zip"):
         stats["parse_failures"] += 1
-        raise InspectionError("unparseable zip container")
+        raise InspectionError(f"unparseable zip container: {name}")
     if data[:4] == b"PYZ\x00" or lowered.endswith(".pyz"):
         if data[:4] != b"PYZ\x00":
             stats["parse_failures"] += 1
-            raise InspectionError("unparseable PYZ container")
+            raise InspectionError(f"unparseable PYZ container: {name}")
         scan_pyz_bytes(data, findings, stats)
         return
     if _cookie_plausible(data):

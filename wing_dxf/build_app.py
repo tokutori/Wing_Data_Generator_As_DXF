@@ -135,6 +135,7 @@ def _build(output, name, platform_options):
     with tempfile.TemporaryDirectory(prefix='wingdxf-build-home-') as home, \
             tempfile.TemporaryDirectory(prefix='wingdxf-sysconfig-') as cleaned:
         module_name = _write_sanitized_sysconfigdata(cleaned)
+        print(f'sysconfigdata sanitized: {module_name}', flush=True)
         if module_name is not None:
             # Ahead of the project path, so analysis finds the cleaned
             # module before the standard-library original.
