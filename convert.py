@@ -59,7 +59,17 @@ def convert(selection):
     return data.getvalue(), applied, len(wings), '\n'.join(map(str, notices))
 
 try:
-    if validate_only:
+    if validate_only and edit:
+        if original_text:
+            json.loads(original_text, object_pairs_hook=export._unique_object)
+        doc = json.loads(default_text, object_pairs_hook=export._unique_object)
+        if is_conversion_request(doc) and 'processing' in doc:
+            from wing_dxf.adapters import parse_processing
+            parse_processing(doc['processing'])
+        else:
+            validate_default(default_text)
+        status_json = json.dumps(dict(ok=True))
+    elif validate_only:
         status_json = json.dumps(dict(team=validate_default(default_text)))
     else:
         archive, applied, count, notices = convert(selection)

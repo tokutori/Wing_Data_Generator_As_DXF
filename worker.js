@@ -4,16 +4,18 @@ async function resource(url) {
   if (!res.ok) throw Error('読込失敗');
   return res;
 }
-onmessage = async ({data: {files=[],settings,validate=false}}) => {
+onmessage = async ({data: {files=[],settings,validate=false,edit=false}}) => {
   try {
     const [py, bundle, script] = await Promise.all([
       loadPyodide({indexURL:new URL('./runtime/',self.location.href).href}),
       resource('./engine.zip').then(r=>r.arrayBuffer()),
-      resource('./convert.py?v=3').then(r=>r.text())
+      resource('./convert.py?v=4').then(r=>r.text())
     ]);
     py.unpackArchive(bundle, 'zip');
     py.FS.mkdir('/inputs');
     py.globals.set('validate_only', validate);
+    py.globals.set('edit', edit);
+    py.globals.set('original_text',settings?.raw||'');
     py.globals.set('default_text', settings?.text ?? '');
     const chosen = [];
     for(const {file,path,active} of files) {

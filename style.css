@@ -105,3 +105,29 @@ footer{justify-content:center;flex-wrap:wrap;gap:4px 14px;padding:7px;border-top
  #results span{flex-basis:100%;font-size:12px}
  footer{gap:2px 9px}
 }
+#meter{padding:0 8px 6px;display:flex;align-items:center;gap:4px 10px;flex-wrap:wrap}
+.modes{display:flex;align-items:center;gap:4px;font-size:13px}
+.modes strong{margin-right:6px}
+.modes button{padding:3px 9px;min-height:28px}
+.modes [aria-pressed=true]{background:var(--selected);color:var(--link);border-color:var(--accent)}
+#reading{flex:1 1 170px;max-height:74px;overflow:auto;overflow-wrap:anywhere;color:var(--link)}
+#reading:empty{display:none}
+#overlay{position:absolute;inset:0;width:100%;height:calc(100% - 32px);pointer-events:none;stroke:var(--link);stroke-width:1.8;fill:none}
+#overlay text{stroke:var(--base);stroke-width:3px;paint-order:stroke;fill:var(--link);font:600 12px system-ui}
+#overlay .snap,#preview .measured{stroke:var(--accent);stroke-width:3}
+#preview.measuring{cursor:crosshair;touch-action:none}
+#editSettings{margin-top:8px;width:100%}
+@media(max-width:480px){.modes button{padding:4px 6px}.modes strong{margin:0}#reading{max-height:55px}}
+#editor{width:min(690px,96%);height:min(740px,94dvh);background:var(--panel);border:1px solid var(--edge);padding:14px;color:var(--text);border-radius:6px}
+#editor[open]{display:flex;flex-direction:column;gap:10px}
+#editor::backdrop{background:#0009}
+#editorTitle{font-size:18px}
+#editor label:not([hidden]){display:grid;align-items:center;gap:6px;grid-template-columns:6em minmax(0,1fr)}
+#editor input,#editor select{min-width:0;width:100%;background:var(--base);color:var(--text);border:1px solid var(--edge);border-radius:3px;padding:5px;font:inherit}
+#groups{display:flex;gap:4px}
+#groups button{flex:1;padding:4px;font-size:13px}
+#groups [aria-pressed=true]{color:var(--link);background:var(--selected);border-color:var(--accent)}
+#fields{min-height:110px;flex:1;overflow:auto;overscroll-behavior:contain}
+#editor #fields label{grid-template-columns:1fr 26% 34px;font-size:13px;padding:4px;border-bottom:1px solid var(--edge)}
+#editorNote{font-size:13px;overflow:auto;max-height:15vh;overflow-wrap:anywhere}
+#applySettings{background:var(--accent);color:var(--ink)}

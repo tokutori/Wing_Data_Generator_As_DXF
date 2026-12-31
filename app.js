@@ -29,12 +29,13 @@ function reset(){
   $('parts').replaceChildren(new Option('図面がありません',''));
   $('prev').disabled=$('next').disabled=$('parts').disabled=true;
   $('count').textContent=inputs.size+' 件';
-  home=null;fitView();
+  meter.reset();home=null;fitView();
   release('one');release('all');
   $('preview').replaceChildren();
   $('caption').textContent='生成すると、ここに図面が表示されます';
   $('unit').textContent='';
   $('run').textContent='DXFを生成する　→';
+  $('editSettings').disabled=!!registration;
   $('run').disabled=!!registration||![...inputs.values()].some(x=>x.active);
   status(inputs.size?'入力内容を確認して生成してください。':'入力ファイルを選択してください。');
 }
@@ -49,7 +50,7 @@ function refresh(){
     box.onchange=()=>{item.manual=true;item.active=box.checked;reset()};
     del.textContent='×';del.setAttribute('aria-label',item.path+' を削除');
     del.onclick=()=>{inputs.delete(item.path);refresh()};
-    label.append(box,' '+item.path);row.append(label,del);$('list').append(row);
+    label.append(box,' '+item.path+(item.edited?'（編集済み）':''));row.append(label,del);$('list').append(row);
   }
   $('clear').disabled=!inputs.size;
   reset();
@@ -92,7 +93,8 @@ $('run').onclick=()=>{
   reset();
   status('変換エンジンを準備しています…');
   $('run').textContent='中止する';
-  const job=worker=new Worker('worker.js?v=3');
+  $('editSettings').disabled=true;
+  const job=worker=new Worker('worker.js?v=4');
   job.onerror=()=>{if(worker===job){reset();status('実行環境の読み込みに失敗しました。',true)}};
   job.onmessage=({data})=>{
     if(worker!==job)return;
@@ -140,6 +142,7 @@ function viewport(){
   panX=Math.max(-a,Math.min(a,panX));
   panY=Math.max(-b,Math.min(b,panY));
   canvas.setAttribute('viewBox',[x+a+panX,y+b+panY,w/factor,h/factor].join(' '));
+  meter.repaint();
 }
 function fitView(){
   factor=1;panX=panY=0;drag=null;viewport();
@@ -193,7 +196,7 @@ $('prev').onclick=()=>stepDrawing(-1);
 $('next').onclick=()=>stepDrawing(1);
 
 function selectDrawing(){
-  home=null;fitView();
+  meter.reset();home=null;fitView();
   $('prev').disabled=$('parts').selectedIndex===0;
   $('next').disabled=$('parts').selectedIndex===$('parts').options.length-1;
   const name=$('parts').value, bytes=drawings[name];
@@ -229,9 +232,10 @@ function draw(text){
     if(kind==='ENDSEC')break;
     const d={};
     while(i<a.length&&a[i]!=='0'){
-      (d[a[i]]??=[]).push(Number(a[i+1]));i+=2;
+      (d[a[i]]??=[]).push(a[i]==='8'?a[i+1]:Number(a[i+1]));i+=2;
     }
     const x=d[10][0],y=-d[20][0];
+
     if(kind==='LINE')shape('path',{d:'M'+point(x,y)+'L'+point(d[11][0],-d[21][0])});
     else if(kind==='LWPOLYLINE'&&!d[42]?.some(Boolean)){
       const points=d[10].map((v,j)=>point(v,-d[20][j])).join(' ');
@@ -241,12 +245,13 @@ function draw(text){
       point(x-r,y-r);point(x+r,y+r);
       shape('circle',{cx:x,cy:y,r,stroke:'#ffcc64'});
     }else throw Error();
+    meter.add(kind,d,svg.lastElementChild);
   }
   const w=maxX-minX,h=maxY-minY,p=Math.max(w,h)*.05;
   if(!(p>0))throw Error();
   home=[minX-p,minY-p,w+2*p,h+2*p];fitView();
   const units=a.indexOf('$INSUNITS');
-  if(units>0&&a[units+2]==='4')$('unit').textContent='mm';
+  if(units>0&&a[units+2]==='4'){$('unit').textContent='mm';meter.ready()}
 }
 
 // Store only the validated processing document. Never persist inputs or outputs.
@@ -257,7 +262,7 @@ function showSetting(message='',error=false){
   $('registered').textContent=message?label+'　'+message:label;
   $('registered').classList.toggle('error',error);
   $('register').textContent=saved?'変更':'JSONを登録';
-  $('register').disabled=!!registration;
+  $('editSettings').disabled=$('register').disabled=!!registration;
   $('forget').hidden=!saved;
   $('forget').disabled=!!registration;
 }
@@ -289,7 +294,7 @@ $('settingsFile').onchange=async()=>{
   $('settingsFile').value='';
   if(!file)return;
   reset();
-  const check=registration=new Worker('worker.js?v=3');
+  const check=registration=new Worker('worker.js?v=4');
   showSetting('設定を確認しています…');
   $('run').disabled=true;
   function finish(message='',error=false){
