@@ -140,11 +140,11 @@ def main(argv):
     try:
         findings, count = inspect(Path(argv[1]))
     except Exception as error:  # parse failure must stop distribution
-        print(f"artifact check: FAILED (unparseable: {type(error).__name__})")
+        print(f"::error::artifact check: FAILED (unparseable: {type(error).__name__})")
         return 1
     if findings:
         summary = ", ".join(f"{k}={v}" for k, v in sorted(findings.items()))
-        print(f"artifact check: FAILED ({summary})")
+        print(f"::error::artifact check: FAILED ({summary})")
         return 1
     print(f"artifact check: OK ({count} files)")
     return 0
