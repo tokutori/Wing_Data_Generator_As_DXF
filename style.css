@@ -1,5 +1,5 @@
 *{box-sizing:border-box}
-body{width:min(1140px,93%);margin:auto;background:#f4f7fa;color:#12253b;font:15px/1.7 system-ui,sans-serif}
+body{display:flex;flex-direction:column;min-height:100vh;min-height:100dvh;width:min(1140px,93%);margin:auto;background:#f4f7fa;color:#12253b;font:15px/1.7 system-ui,sans-serif}
 header,header h1,nav,.row{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
 header{padding:19px 0;border-bottom:1px solid #d5dfe8;font-size:14px}
 header h1{font-size:28px;letter-spacing:-.04em;flex-wrap:nowrap}
@@ -38,7 +38,7 @@ input{accent-color:#165bc2}
 #list button{padding:0 8px;border:0;font-size:18px}
 details{margin:20px 0}summary{cursor:pointer;font-weight:600}
 pre{font:14px/1.7 system-ui;color:#724708}
-footer{border-top:1px solid #d5dfe8;padding:15px 0}
+footer{display:flex;flex-wrap:wrap;justify-content:center;gap:2px 14px;border-top:1px solid #d5dfe8;padding:10px 0;margin:auto 0 0;font-size:13px}
 @media(max-width:840px){.grid{grid-template-columns:1fr}section{padding:17px}main{margin-top:26px}header,nav,header h1{gap:7px;font-size:13px}header h1{font-size:23px}button,#all{font-size:14px;padding:8px}#preview{height:170px}}
 
 .defaults{border-top:1px solid #dae3ec;padding:12px 0 16px}
@@ -72,10 +72,7 @@ nav{margin-left:auto}
 [data-theme=dark] .error,[data-theme=dark] #registered.error{color:#ff8686}
 [data-theme=dark] header img{filter:brightness(1.65)}
 
-.bottom{display:flex;justify-content:space-between;align-items:baseline;gap:8px 18px;flex-wrap:wrap;margin:12px 0;font-size:14px}
-.bottom details,footer{margin:0;padding:0;border:none}
-.bottom details[open]{width:100%}
-footer{margin-left:auto;font-size:13px}
+.help{margin:10px 0;font-size:14px}
 #messages{margin:6px 0 0;font-size:14px}
 #messages pre{max-height:22dvh;overflow:auto}
 #results p{margin:8px 0 0;font-size:13px;line-height:1.5}
@@ -130,8 +127,7 @@ footer{margin-left:auto;font-size:13px}
   #status{padding:8px 0}
   #preview{height:clamp(92px,calc(45dvh - 215px),200px)}
   .blueprint{padding:12px}
-  .bottom{margin-block:10px}
-  footer{font-size:12px;margin-left:0}
+  footer{font-size:12px;column-gap:10px;padding:7px 0}
 }
 @media(max-width:840px) and (max-height:740px){
   #drop svg{display:none}
