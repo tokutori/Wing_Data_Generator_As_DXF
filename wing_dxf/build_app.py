@@ -77,6 +77,10 @@ def _write_sanitized_sysconfigdata(directory):
     so the build supplies a sanitized replacement module ahead of the
     standard library on the analysis path.
     """
+    if sys.platform == 'win32':
+        # Windows CPython ships no _sysconfigdata module with embedded
+        # build-environment data; nothing to sanitize.
+        return None
     name = sysconfig._get_sysconfigdata_name()
     try:
         module = importlib.import_module(name)
