@@ -22,7 +22,7 @@ function reset(){
   $('caption').textContent='生成すると、ここに図面が表示されます';
   $('unit').textContent='＋';
   $('run').textContent='DXFを生成する　→';
-  $('run').disabled=![...inputs.values()].some(x=>x.active);
+  $('run').disabled=!!registration||![...inputs.values()].some(x=>x.active);
   status(inputs.size?'入力内容を確認して生成してください。':'入力ファイルを選択してください。');
 }
 function refresh(){
@@ -79,7 +79,7 @@ $('run').onclick=()=>{
   reset();
   status('変換エンジンを準備しています…');
   $('run').textContent='中止する';
-  const job=worker=new Worker('worker.js');
+  const job=worker=new Worker('worker.js?v=3');
   job.onerror=()=>{if(worker===job){reset();status('実行環境の読み込みに失敗しました。',true)}};
   job.onmessage=({data})=>{
     if(worker!==job)return;
@@ -93,7 +93,8 @@ $('run').onclick=()=>{
       for(const name of names)$('parts').add(new Option(name,name));
       $('all').href=URL.createObjectURL(new Blob([data.zip],{type:'application/zip'}));
       $('results').hidden=false;
-      status(data.count+'リブ・'+names.length+'件のDXFを生成しました。');
+      const source=saved?(data.applied?'デフォルト設定を適用':'個別の設定を優先'):'';
+      status(data.count+'リブ・'+names.length+'件のDXFを生成しました。'+source);
       if(data.notices){
         $('messages').hidden=false;$('messages').open=true;
         $('messages').querySelector('pre').textContent=data.notices;
@@ -101,7 +102,7 @@ $('run').onclick=()=>{
       selectDrawing();
     }catch{reset();status('生成物を読み取れませんでした。',true)}
   };
-  job.postMessage([...inputs.values()]);
+  job.postMessage({files:[...inputs.values()],settings:saved});
 };
 $('parts').onchange=selectDrawing;
 function selectDrawing(){
@@ -157,3 +158,76 @@ function draw(text){
   const units=a.indexOf('$INSUNITS');
   if(units>0&&a[units+2]==='4')$('unit').textContent='mm';
 }
+
+// Store only the validated processing document. Never persist inputs or outputs.
+const settingKey='Wing_Data_Generator_As_DXF.default.v1';
+let saved=null, registration=null;
+function showSetting(message='',error=false){
+  const label=saved ? saved.name+' ｜ '+(saved.team?'チーム '+saved.team:'チームIDなし・所属照合なし') : '未登録';
+  $('registered').textContent=message?label+'　'+message:label;
+  $('registered').classList.toggle('error',error);
+  $('register').textContent=saved?'変更':'JSONを登録';
+  $('register').disabled=!!registration;
+  $('forget').hidden=!saved;
+  $('forget').disabled=!!registration;
+}
+function restoreSetting(){
+  registration?.terminate();
+  registration=null;
+  saved=null;
+  reset();
+  try{
+    const raw=localStorage.getItem(settingKey);
+    if(raw!==null){
+      const value=JSON.parse(raw);
+      if(!value?.text || !['name','team','text'].every(k=>typeof value[k]==='string'))throw Error();
+      saved=value;
+    }
+    showSetting();
+  }catch{
+    showSetting('保存データを読めません。再登録してください。',true);
+    $('forget').hidden=false;
+  }
+}
+window.addEventListener('storage',e=>{
+  if(e.key===settingKey||e.key===null)restoreSetting();
+});
+window.addEventListener('pageshow',e=>{if(e.persisted)restoreSetting()});
+$('register').onclick=()=>$('settingsFile').click();
+$('settingsFile').onchange=async()=>{
+  const file=$('settingsFile').files[0];
+  $('settingsFile').value='';
+  if(!file)return;
+  reset();
+  const check=registration=new Worker('worker.js?v=3');
+  showSetting('設定を確認しています…');
+  $('run').disabled=true;
+  function finish(message='',error=false){
+    if(registration!==check)return;
+    check.terminate();
+    registration=null;
+    reset();
+    showSetting(message,error);
+  }
+  check.onerror=()=>finish('設定を確認できませんでした。',true);
+  try{
+    const text=new TextDecoder('utf-8',{fatal:true}).decode(await file.arrayBuffer());
+    if(registration!==check)return;
+    check.onmessage=({data})=>{
+      if(registration!==check)return;
+      if(data.error||typeof data.team!=='string')return finish(data.error||'登録できませんでした。',true);
+      const value={name:file.name,text,team:data.team};
+      try{
+        localStorage.setItem(settingKey,JSON.stringify(value));
+        saved=value;
+        finish();
+      }catch{finish('ブラウザに保存できませんでした。',true)}
+    };
+    check.postMessage({settings:{text},validate:true});
+  }catch{finish('UTF-8のJSONファイルを選択してください。',true)}
+};
+$('forget').onclick=()=>{
+  try{localStorage.removeItem(settingKey);restoreSetting()}
+  catch{showSetting('保存済みの設定を解除できませんでした。',true)}
+};
+restoreSetting();

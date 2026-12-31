@@ -1,15 +1,15 @@
 *{box-sizing:border-box}
 body{width:min(1140px,93%);margin:auto;background:#f4f7fa;color:#12253b;font:15px/1.7 system-ui,sans-serif}
-header,header strong,nav,.heading,.row{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+header,header strong,nav,.row{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
 header{padding:19px 0;border-bottom:1px solid #d5dfe8;font-size:14px}
 header strong{font-size:23px}
-a,.link,small{color:#1354ad;text-underline-offset:4px}
+a,.link{color:#1354ad;text-underline-offset:4px}
 a:hover,.link:hover{text-decoration:underline}
 nav a,footer a{text-decoration:none;color:inherit}
-.heading{margin:34px 0 22px;align-items:end}
+.heading{margin:24px 0 20px}
 h1,h2{margin:0;line-height:1.45}
 h1{font-size:clamp(26px,3vw,38px);letter-spacing:-.04em}
-small,b,.blueprint .row{font:600 13px ui-monospace,monospace;letter-spacing:.07em}
+b,.blueprint .row{font:600 13px ui-monospace,monospace;letter-spacing:.07em}
 .grid{display:grid;grid-template-columns:4fr 5fr;gap:22px}
 section{border:1px solid #dae3ec;min-width:0;background:white;padding:26px;border-radius:16px;box-shadow:0 5px 18px #16263806}
 h2{font-size:19px;margin-bottom:19px}
@@ -40,4 +40,35 @@ input{accent-color:#165bc2}
 details{margin:20px 0}summary{cursor:pointer;font-weight:600}
 pre{font:14px/1.7 system-ui;color:#724708}
 footer{border-top:1px solid #d5dfe8;padding:15px 0}
-@media(max-width:840px){.grid{grid-template-columns:1fr}section{padding:17px}.heading{margin:18px 0;gap:0}header,nav,header strong{gap:7px;font-size:13px}header strong{font-size:19px}button,#all{font-size:14px;padding:8px}#preview{height:170px}}
+@media(max-width:840px){.grid{grid-template-columns:1fr}section{padding:17px}.heading{margin:18px 0}header,nav,header strong{gap:7px;font-size:13px}header strong{font-size:19px}button,#all{font-size:14px;padding:8px}#preview{height:170px}}
+
+.defaults{border-top:1px solid #dae3ec;padding:12px 0 16px}
+.defaults button{font-size:14px;padding:5px 10px}
+#registered{margin-top:4px;overflow-wrap:anywhere;font-size:14px;color:#51647a}
+#registered.error{color:#ae302e}
+nav{margin-left:auto}
+.themes{display:flex;gap:2px;padding:3px;border:1px solid #d5dbe1;border-radius:40px;background:white}
+.themes label{display:grid;place-items:center;position:relative;color:#51647a}
+.themes input{appearance:none;cursor:pointer;width:34px;height:28px;margin:0;border-radius:30px}
+.themes input:hover{background:#eaf4fb}
+.themes input:checked{background:#1769aa}
+.themes input:checked+svg{color:white}
+.themes svg{width:18px;height:18px;position:absolute;pointer-events:none;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+@media(max-width:650px){header{padding:12px 0}header strong{font-size:clamp(15px,4.7vw,19px)}header img{width:30px}nav{order:3;width:100%;justify-content:flex-start;gap:20px}}
+:root[data-theme=dark]{color-scheme:dark}
+[data-theme=dark] body{background:#000;color:#f2f2f2}
+[data-theme=dark] :is(section,header,footer,.defaults,#list div,button,select,.themes){border-color:#333}
+[data-theme=dark] :is(section,.themes,button,select){background:#0d0d0d}
+[data-theme=dark] :is(p,footer,#registered,.themes label){color:#b8b8b8}
+[data-theme=dark] :is(a,button,select,b),[data-theme=dark] #drop svg{color:#77baff}
+[data-theme=dark] nav a{color:inherit}
+[data-theme=dark] #drop{background:#111;border-color:#666}
+[data-theme=dark] :is(b,button:hover,.themes input:hover),[data-theme=dark] #drop.over{background:#10233a}
+[data-theme=dark] .themes input:checked{background:#4da3ff}
+[data-theme=dark] .themes input:checked+svg{color:#081522}
+[data-theme=dark] #run,[data-theme=dark] #all{background:#4da3ff;color:#06182b}
+[data-theme=dark] #run:hover:enabled,[data-theme=dark] #all:hover{background:#8ec5ff}
+[data-theme=dark] .blueprint{background-color:#071421}
+[data-theme=dark] pre{color:#ffd08a}
+[data-theme=dark] .error,[data-theme=dark] #registered.error{color:#ff8686}
+[data-theme=dark] header img{filter:brightness(1.65)}
