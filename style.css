@@ -6,7 +6,7 @@ header h1{font-size:28px;letter-spacing:-.04em;flex-wrap:nowrap}
 a,.link{color:#1354ad;text-underline-offset:4px}
 a:hover,.link:hover{text-decoration:underline}
 nav a,footer a{text-decoration:none;color:inherit}
-main{margin-top:24px}
+main{margin-top:36px}
 h1,h2{margin:0;line-height:1.45}
 b,.blueprint .row{font:600 13px ui-monospace,monospace;letter-spacing:.07em}
 .grid{display:grid;grid-template-columns:4fr 5fr;gap:22px}
@@ -39,7 +39,7 @@ input{accent-color:#165bc2}
 details{margin:20px 0}summary{cursor:pointer;font-weight:600}
 pre{font:14px/1.7 system-ui;color:#724708}
 footer{border-top:1px solid #d5dfe8;padding:15px 0}
-@media(max-width:840px){.grid{grid-template-columns:1fr}section{padding:17px}main{margin-top:18px}header,nav,header h1{gap:7px;font-size:13px}header h1{font-size:23px}button,#all{font-size:14px;padding:8px}#preview{height:170px}}
+@media(max-width:840px){.grid{grid-template-columns:1fr}section{padding:17px}main{margin-top:26px}header,nav,header h1{gap:7px;font-size:13px}header h1{font-size:23px}button,#all{font-size:14px;padding:8px}#preview{height:170px}}
 
 .defaults{border-top:1px solid #dae3ec;padding:12px 0 16px}
 .defaults button{font-size:14px;padding:5px 10px}
