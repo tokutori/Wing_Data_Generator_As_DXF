@@ -47,4 +47,5 @@ jobs:
         timeout-minutes: 5
         run: python -m wing_dxf.build_app --verify
       - name: Inspect artifact for personal data
+        timeout-minutes: 5
         run: python tools/check_artifact.py "${{ matrix.artifact }}"

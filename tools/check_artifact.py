@@ -21,11 +21,21 @@ from pathlib import Path
 NEUTRAL_USERS = {b"runner", b"runneradmin", b"shared", b"public",
                  b"default", b"root", b"administrator"}
 
+# Every quantifier is bounded and the email pattern is anchored by a
+# lookbehind: unbounded [\w.+-]+ over multi-megabyte binaries backtracks
+# quadratically on long word-character runs (the macOS .app inspection
+# did not finish). The TLD list keeps code strings such as
+# "z@D.setdefault" from counting as an email address.
 PATTERNS = [
-    ("home_path", re.compile(rb"/Users/([^/\s'\"\\]+)/")),
-    ("home_path", re.compile(rb"/home/([^/\s'\"\\]+)/")),
-    ("home_path", re.compile(rb"[A-Za-z]:\\Users\\([^\\\s'\"]+)\\")),
-    ("email", re.compile(rb"[\w.+-]+@[\w-]+\.[\w.-]+")),
+    ("home_path", re.compile(rb"/Users/([^/\s'\"\\]{1,64})/")),
+    ("home_path", re.compile(rb"/home/([^/\s'\"\\]{1,64})/")),
+    ("home_path", re.compile(rb"[A-Za-z]:\\Users\\([^\\\s'\"]{1,64})\\")),
+    ("email", re.compile(
+        rb"(?<![A-Za-z0-9._%+\-])[A-Za-z0-9._%+\-]{1,64}"
+        rb"@[A-Za-z0-9.\-]{1,255}"
+        rb"\.(?:com|net|org|edu|gov|info|biz|name|pro|museum|"
+        rb"[a-z]{2})(?![A-Za-z0-9.\-])",
+        re.IGNORECASE)),
 ]
 EMAIL_ALLOW = (b"@users.noreply.github.com", b"@example.invalid",
                b"@example.com", b"@python.org")
@@ -59,6 +69,8 @@ def scan_pyz(data, findings):
     if len(data) < 12 or data[:4] != b"PYZ\x00":
         return False
     toc_offset = struct.unpack("!i", data[8:12])[0]
+    if not 12 <= toc_offset < len(data):
+        raise ValueError("PYZ table of contents out of range")
     toc = marshal.loads(data[toc_offset:])
     for _name, (kind, offset, length) in toc:
         entry = data[offset:offset + length]
@@ -83,6 +95,8 @@ def scan_carchive(data, findings):
     while offset < len(toc):
         entry_len, entry_pos, comp_len, _raw_len, flag, kind = struct.unpack(
             "!IIiiBc", toc[offset:offset + 18])
+        if entry_len < 18 or offset + entry_len > len(toc):
+            raise ValueError("CArchive entry out of range")
         name = toc[offset + 18:offset + entry_len].split(b"\x00")[0]
         entry = data[start + entry_pos:start + entry_pos + comp_len]
         if flag:
