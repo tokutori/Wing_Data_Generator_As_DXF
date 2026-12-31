@@ -120,10 +120,12 @@ def scan_carchive(data, findings):
     start = len(data) - pkg_len
     toc = data[start + toc_offset:start + toc_offset + toc_len]
     offset = 0
-    while offset < len(toc):
+    while offset + 18 <= len(toc):
         entry_len, entry_pos, comp_len, _raw_len, flag, kind = struct.unpack(
             "!IIiiBc", toc[offset:offset + 18])
-        if entry_len < 18:
+        if entry_len < 18 or kind not in b"bszxod" or comp_len < 0:
+            if offset == 0:
+                return False  # MEI magic inside an ordinary binary
             raise ValueError("CArchive entry out of range")
         name = toc[offset + 18:offset + entry_len].split(b"\x00")[0]
         entry = data[start + entry_pos:start + entry_pos + comp_len]
