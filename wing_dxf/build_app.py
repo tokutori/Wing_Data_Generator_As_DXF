@@ -136,7 +136,9 @@ def _build(output, name, platform_options):
             tempfile.TemporaryDirectory(prefix='wingdxf-sysconfig-') as cleaned:
         module_name = _write_sanitized_sysconfigdata(cleaned)
         if module_name is not None:
-            command[command.index('--paths') + 1:command.index('--paths') + 1] = [
+            # Ahead of the project path, so analysis finds the cleaned
+            # module before the standard-library original.
+            command[command.index('--paths'):command.index('--paths')] = [
                 '--paths', cleaned, '--hidden-import', module_name]
         env.update(HOME=home, USERPROFILE=home, PYTHONDONTWRITEBYTECODE='1')
         subprocess.run(command, cwd=PROJECT, check=True, env=env)
