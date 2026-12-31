@@ -307,7 +307,7 @@ class ExportTests(ExportCase):
 
     def test_disallowed_field_reports_unknown_and_stops(self):
         # An explicit processing input that fails to parse stops
-        # generation; PC settings never fill in (bbf72fd review).
+        # generation; PC settings never fill in (the review review).
         bad = self.write_json('triangle.json', document(
             TRIANGLE_BALSA_PROCESSING_KIND,
             dict(balsa=dict(stringer_offset_mm=25.0))))

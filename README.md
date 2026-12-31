@@ -80,7 +80,7 @@ python -m wing_dxf.build_app --verify
 | `wing_dxf/_geom/` | 幾何計算とDXF書き出しの取り込みモジュール |
 | `wing_dxf/examples/` | 合成例示データ（NACA 3418、翼弦長540 mm） |
 | `tests/` | 翼DXFの試験 |
-| `.github/workflows/` | CI（試験）とmain更新・バージョンタグ起動のReleaseビルド |
+| `.github/workflows/` | CI（試験）、検証用ビルド（成果物は保存しない）とバージョンタグ起動のReleaseビルド |
 
 設計原則は入力分離である。入力形式を読む部分（入力アダプター）と
 翼の計算・DXF変換（共通処理）を分離し、形状データ入力と処理設定を
@@ -88,8 +88,8 @@ python -m wing_dxf.build_app --verify
 
 ## Releaseの命名
 
-Release名は `0.6.1`、Gitタグは `v0.6.1` の形式です。
-main更新時は最新の数値タグのパッチ番号を1つ進めます。
-ソースの `VERSION` がそれより大きい場合はその番号を採用します。
-明示的に `v1.0.0` などのタグをpushした場合はその番号を使います。
-配布アプリにも同じ番号を設定します。
+Release名は `0.6.2`、Gitタグは `v0.6.2` の形式です。
+Releaseはバージョンタグのpushでのみ作成します。
+タグ、Release名、アプリ内部の `VERSION` は一致させます。
+配布前に、成果物へ個人パス等の混入がないことを検査し、
+検査に失敗した場合は公開しません。

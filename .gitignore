@@ -22,7 +22,6 @@ manifest.json
 .idea/
 .vscode/
 
-# Private marking catalogs and previews (including old local copies)
+# Local marking catalogs and previews
 *.local.svg
-Tokutori-Rib-Marks*
-simplex_label_catalog.json
+*label_catalog*.json

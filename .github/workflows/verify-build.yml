@@ -1,0 +1,63 @@
+name: Verify build
+
+# Builds both platforms and inspects the artifacts without publishing
+# anything: no tag, no release, no artifact upload.
+on:
+  workflow_dispatch:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: verify (${{ matrix.target }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: windows-x64
+            runner: windows-2025
+            architecture: x64
+            artifact: wing_dxf/results/app/windows-x64/dist/WingDXF.exe
+          - target: macos-arm64
+            runner: macos-latest
+            architecture: arm64
+            artifact: wing_dxf/results/app/macos-arm64/WingDXF-macos-arm64.zip
+    env:
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13.12'
+          architecture: ${{ matrix.architecture }}
+      - name: Run WingDXF unit tests
+        timeout-minutes: 15
+        run: python -m unittest discover -s tests -p 'test_wing_dxf*.py'
+      - name: Install build dependency
+        run: python -m pip install -r wing_dxf/requirements-build.txt
+      - name: Build standalone app
+        run: python -m wing_dxf.build_app
+      - name: Verify frozen app with a CSV and JSON batch
+        timeout-minutes: 5
+        run: python -m wing_dxf.build_app --verify
+      # Create the same final artifact as the Release workflow (macOS
+      # ZIP / Windows EXE) and inspect that, with the same Python and
+      # PyInstaller that built it. Nothing is uploaded.
+      - name: Archive macOS application
+        if: matrix.target == 'macos-arm64'
+        shell: bash
+        run: |
+          output="wing_dxf/results/app/macos-arm64"
+          app="$output/dist/翼DXF.app"
+          test "$(lipo -archs "$app/Contents/MacOS/翼DXF")" = arm64
+          codesign --verify --deep --strict "$app"
+          ditto -c -k --sequesterRsrc --keepParent "$app" "$output/WingDXF-macos-arm64.zip"
+      - name: Inspect artifact for personal data
+        timeout-minutes: 5
+        run: python tools/check_artifact.py "${{ matrix.artifact }}"
