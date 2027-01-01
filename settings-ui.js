@@ -220,7 +220,7 @@ const layout={
   ]
  }
 };
-layout.design.inputChord=['先頭リブの翼弦長','mm'];
+layout.design.inputChord=['選択リブの翼弦長','mm'];
 const dialog=$('editor'), target=$('editTarget'), owner=$('owner'), note=$('editorNote');
 const groups=[...dialog.querySelectorAll('[data-group]')];
 const unified='wing-dxf-processing-settings';
@@ -249,53 +249,98 @@ function control(k,value){
   input.dataset.initial=input.value;
   return input;
 }
-function render(){
+const ribSelect=$('editRib');
+let direct,board,ri,record,records,initial;
+function hasShape(files){
+  return files.some(i=>i.active&&!choices.some(c=>c.item?.path===i.path&&c.data.kind!==request));
+}
+const current=()=>[owner.value,...[...$('fields').querySelectorAll('[name]')].map(f=>f.value)].join('\0');
+function dirty(){return initial!==current()}
+function discard(){return !dirty()||confirm('未反映の変更を破棄しますか？')}
+dialog.addEventListener('input',()=>dialog.dataset.dirty=String(dirty()));
+function label(id){return [id?.team,id?.wing_id,id?.rib_id].filter(Boolean).join(' / ')}
+function selectSource(){
   source=choices[target.selectedIndex];
   doc=structuredClone(source.data);
   owner.value=doc.team||'';
   owner.disabled=source.kind!=='new';
   owner.parentElement.hidden=doc.kind===request;
+  ribSelect.replaceChildren();
+  records=doc.ribs?doc.ribs.map((r,index)=>({index,identity:r.identity,path:source.item?.path||'example.json'})):
+    (outputModel?.records||[]).filter(r=>!choices.some(c=>c.data.kind===request&&c.item?.path===r.path));
+  for(const r of records)ribSelect.add(new Option([label(r.identity)||r.name,r.path].join(' ／ ')));
+  ribSelect.parentElement.hidden=records.length<=1;
+  const match=records.findIndex(r=>direct&&r.path===direct.path&&r.index===direct.index&&
+    (r.index!==null||r.name===direct.name));
+  if(match>=0)ribSelect.selectedIndex=match;
+  render();
+}
+function render(){
+  ri=ribSelect.selectedIndex;record=records[ri];
+  const rib=doc.ribs?.[record?.index];
+  const csv=/\.csv$/i.test(record?.path||'')||!record&&[...inputs.values()].some(i=>i.active&&/\.csv$/i.test(i.path));
   $('fields').replaceChildren();
   for(const btn of groups){
-    const key=btn.dataset.group, values=doc.processing[key];
-    btn.disabled=source.kind!=='new'&&!values;
+    const key=btn.dataset.group;
+    let values=doc.processing[key];
+    if(key==='design'&&rib?.design)values={...values,...rib.design};
+    btn.disabled=source.kind!=='new'&&!values||key==='design'&&rib?.kind==='master';
     if(btn.disabled)continue;
     const box=document.createElement('div');box.id='group-'+key;
     for(const [k,[title,unit]] of Object.entries(layout[key])){
-      if(k==='inputChord'&&!doc.ribs?.[0]?.airfoil)continue;
+      if(k==='inputChord'&&!rib?.airfoil)continue;
       if(doc.kind!==unified&&doc.kind!==request&&!(k in values))continue;
-      const row=document.createElement('label'),input=control(k,k==='inputChord'?doc.ribs[0].chord_mm:values?.[k]);
+      const row=document.createElement('label'),input=control(k,k==='inputChord'?rib.chord_mm:values?.[k]);
       const suffix=document.createElement('span');suffix.textContent=unit;
-      row.append(title,input,suffix);
-      box.append(row);
+      row.append(title,input,suffix);box.append(row);
     }
     $('fields').append(box);
   }
-  cad.start(doc,layout);
-  group(groups.find(b=>!b.disabled)?.dataset.group);
+  initial=current();dialog.dataset.dirty='false';
+  cad.start(doc,layout,()=>{
+    const data=serialize(true),{files,settings}=draft(data);
+    if(!hasShape(files)){
+      if(inputs.size&&![...inputs.values()].some(i=>i.active))throw Error('作図する入力を選択してください。');
+      return null;
+    }
+    if(!source.item&&source.kind!=='demo'&&choices.some(c=>c.item))
+      throw Error('入力内の設定が優先されます。編集対象から入力ファイルを選んでください。');
+    return {files,defaultText:settings?.text,path:record?.path,index:record?.index,
+      identity:doc.ribs?null:record?.identity,name:record?.name,airfoil:rib?.airfoil?.name,board,csv};
+  });
+  $('exportProject').hidden=doc.kind!==request;
+  if(groups.every(b=>b.disabled)){
+    cad.stop();note.textContent='編集できる設定がありません。';return;
+  }
+  const tab=groups.find(b=>!b.disabled&&b.getAttribute('aria-pressed')==='true')||groups.find(b=>!b.disabled);
+  group(tab?.dataset.group);
   $('applySettings').textContent=source.kind==='demo'?'合成例を入力に追加':source.item?'入力に反映':'デフォルトに登録';
   note.className='';
-  note.textContent=source.kind==='demo'?'合成例の編集です。登録済み設定には影響しません。':source.item?'選択中の入力にだけ反映します。元ファイルは変更しません。':
-    '登録するとこのブラウザに保存されます。入力側の個別設定が優先されます。';
+  note.textContent=doc.kind===request?'翼弦長・個別設計は選択リブのみ。二次構造と板取りは共通です。':
+    (source.item?'入力ファイルのコピーを編集します。':'デフォルトは再読み込みまで有効です。')+
+    (csv?' CSVの翼弦長・桁径指定が優先されます。行の指定は元のCSVで変更してください。':'');
 }
-target.onchange=render;
+target.onchange=()=>{if(!discard()){target.selectedIndex=choices.indexOf(source);return}direct=board=null;selectSource()};
+ribSelect.onchange=()=>{if(!discard()){ribSelect.selectedIndex=ri;return}board=null;render()};
 $('editSettings').onclick=()=>openEditor();
-$('editDrawing').onclick=()=>openEditor($('parts').value.split('/')[0]);
-async function openEditor(folder){
+$('editDrawing').onclick=()=>openEditor($('parts').value);
+async function openEditor(path){
   if(worker||registration){status('処理完了後に設定を編集できます。');return}
-  original=saved;choices=[];
-  target.replaceChildren();
-  function option(name,obj){
-    choices.push(obj);target.add(new Option(name,String(choices.length-1)));
-  }
+  original=saved;choices=[];target.replaceChildren();
+  const model=outputModel;
+  const sheet=model?.boards.find(b=>b.path===path);
+  board=sheet?.path;
+  const matches=model?.records.filter(r=>r.outputs.includes(path)||sheet?.members.includes(r.name))||[];
+  direct=matches.length===1?matches[0]:null;
+  function option(name,obj){choices.push(obj);target.add(new Option(name,String(choices.length-1)))}
   for(const item of inputs.values()){
     if(!item.active||!item.path.toLowerCase().endsWith('.json'))continue;
     try{
       const raw=await item.file.text(),data=JSON.parse(raw);
-      if(data.processing&&typeof data.processing==='object'&&
+      if((data.kind!==request||Array.isArray(data.ribs)&&data.ribs.length&&data.ribs.every(r=>r?.identity))&&data.processing&&typeof data.processing==='object'&&
         (data.kind===request||/^wing-dxf-(.*-)?processing-settings$/.test(data.kind)))
         option('入力 ／ '+item.path,{kind:'input',item,data,raw});
-    }catch{/* Generation diagnoses malformed files. */}
+    }catch{/* Invalid documents are reported by generation. */}
   }
   if(saved)option('登録済み ／ '+saved.name,{kind:'default',data:JSON.parse(saved.text)});
   if(!inputs.size){
@@ -305,86 +350,111 @@ async function openEditor(folder){
     }catch{/* Keep manual entry available offline. */}
   }
   option('新規チーム設定',{kind:'new',data:{kind:unified,schema_version:1,processing:{}}});
-  dialog.showModal();render();
+  const folder=path?.split('/')[0];
   const tab=({'マスターDXF':'design','CNC':'design','三角バルサ':'balsa','補強用バルサ':'balsa','板取り':'nesting'})[folder];
-  if(tab&&groups.some(b=>!b.disabled&&b.dataset.group===tab)){
-    group(tab);
-    if(folder==='三角バルサ'){
-      $('cadPart').value='triangle';cad.view(tab);
-    }
+  if(path){
+    if(model!==outputModel||(!sheet&&!direct))return status('対象の入力を特定できません。',true);
+    let valid=choices.filter(c=>c.data.kind===request&&matches.some(r=>r.path===c.item?.path));
+    if(valid.length&&direct&&direct.index===null)return status('対象リブを特定できません。',true);
+    if(!valid.length)valid=choices.filter(c=>model.applied?c.kind==='default':c.item&&c.data.kind!==request&&c.data.processing[tab]);
+    if(valid.length!==1)return status('設定を一意に特定できません。「基本データを編集」で対象を選択してください。',true);
+    target.selectedIndex=choices.indexOf(valid[0]);
   }
+  for(const btn of groups)btn.setAttribute('aria-pressed','false');
+  dialog.showModal();selectSource();
+  if(tab&&groups.some(b=>!b.disabled&&b.dataset.group===tab)){
+    if(folder==='三角バルサ')$('cadPart').value='triangle';
+    group(tab);
+  }
+}
+$('closeEditor').onclick=()=>{if(discard())dialog.close()};
+dialog.oncancel=e=>{if(!e.defaultPrevented&&!discard())e.preventDefault()};
+dialog.onclose=()=>{
+  cad.stop();task?.terminate();task=null;busy(false);choices=[];records=[];
+  note.textContent='';board=null;source=doc=original=direct=record=initial=null;dialog.dataset.dirty='false';
+  $('fields').replaceChildren();ribSelect.replaceChildren();target.replaceChildren();owner.value='';
 };
-$('closeEditor').onclick=()=>dialog.close();
-dialog.onclose=()=>{cad.stop();task?.terminate();task=null;busy(false);choices=[];source=doc=original=null;$('fields').replaceChildren()};
 function busy(value){
-  for(const field of [target,$('applySettings'),$('exportSettings')])field.disabled=value;
+  for(const field of [target,ribSelect,$('applySettings'),$('exportSettings'),$('exportProject')])field.disabled=value;
   $('cadPanel').inert=$('fields').inert=$('groups').inert=value;
   owner.readOnly=value;
 }
-function serialize(){
+function serialize(preview=false){
   const out=structuredClone(doc);
   if(source.kind==='new'){
-    if(!owner.value.trim())throw Error('所有チームIDを入力してください。');
+    if(!preview&&!owner.value.trim())throw Error('所有チームIDを入力してください。');
     out.team=owner.value.trim();
   }
+  const rib=out.ribs?.[record?.index];
   for(const box of $('fields').children){
-    const key=box.id.slice(6), values=out.processing[key]??={};
+    const key=box.id.slice(6);
     for(const input of box.querySelectorAll('input,select')){
       const k=input.name,v=input.value;
       if(!input.validity.valid)throw Error(layout[key][k][0]+' を確認してください。');
       if(v===input.dataset.initial)continue;
       if(k==='inputChord'){
         if(!(Number(v)>0))throw Error('翼弦長は正の値を入力してください。');
-        out.ribs[0].chord_mm=Number(v);continue;
+        rib.chord_mm=Number(v);continue;
       }
-      if(v===''){
-        if(values[k]!=null)delete values[k];
-      }else if(input.type==='number')values[k]=Number(v);
+      const local=key==='design'&&rib&&(out.ribs.length>1||Object.hasOwn(rib.design||{},k));
+      const values=(local?rib:out.processing)[key]??={};
+      if(v==='')delete values[k];
+      else if(input.type==='number')values[k]=Number(v);
       else if(k.endsWith('_enabled')||k==='emit')values[k]=v==='true';
       else values[k]=v;
     }
   }
   return out;
 }
+function draft(data){
+  const text=JSON.stringify(data,null,2)+'\n';
+  const name=source.kind==='demo'?'example.json':source.item?.file.name||(source.kind==='default'?original.name:'processing.local.json');
+  const file=new File([text],name,{type:'application/json'});
+  const files=[...inputs.values()].map(i=>i===source.item?{...i,file}:i);
+  if(source.kind==='demo')files.push({file,path:name,active:true});
+  const settings=source.item||source.kind==='demo'?saved:{name,text,team:data.team?.trim()||'',edited:true};
+  return {file,files,settings,candidate:{text,raw:source.raw}};
+}
 function problem(message){busy(false);note.textContent=message;note.className='error'}
-function save(download){
+function save(mode){
   try{
-    const data=serialize(),text=JSON.stringify(data,null,2)+'\n';
-    const name=source.kind==='demo'?'example.json':source.item?.file.name||(source.kind==='default'?original.name:'processing.local.json');
+    const data=serialize(),d=draft(data);
+    if(!mode&&source.kind==='new'&&saved?.edited&&!confirm('編集中のデフォルト設定を置き換えますか？'))return;
+    const common=mode==='common';
+    const standalone={kind:data.kind===request?unified:data.kind,schema_version:1,processing:data.processing,team:data.team};
+    const text=JSON.stringify(standalone,null,2)+'\n';
     busy(true);note.className='';note.textContent='入力値を検証しています…';
-    const check=task=new Worker('worker.js?v=4');
+    const check=task=new Worker('worker.js?v=5');
     check.onerror=()=>{check.terminate();problem('設定を検証できませんでした。')};
     check.onmessage=({data:result})=>{
       check.terminate();
       if(check!==task)return;
       busy(false);
-      if(!result.ok)return problem(result.error||'設定を検証できませんでした。');
-      const file=new File([text],name,{type:'application/json'});
-      if(download){
+      if(result.error||!result.ok)return problem(result.error||'設定を検証できませんでした。');
+      if(mode){
         const link=document.createElement('a');
-        link.download=name;link.href=URL.createObjectURL(file);link.click();
+        link.download=common?'processing.local.json':d.file.name;
+        link.href=URL.createObjectURL(common?new Blob([text],{type:'application/json'}):d.file);link.click();
         setTimeout(()=>URL.revokeObjectURL(link.href),30000);
-        note.textContent='JSONを書き出しました。設定にはまだ反映していません。';return;
+        note.textContent=common?'共通設定のみ保存しました。翼型・リブごとの寸法は含みません。':'全リブの形状・識別情報・設定を保存しました。';return;
       }
       if(source.kind==='demo'){
         if(inputs.size)return problem('入力が変わりました。開き直してください。');
-        add([file],true);dialog.close();return;
-      }
-      if(source.item){
+        add([d.file]);inputs.get(d.file.name).edited=true;
+      }else if(source.item){
         if(inputs.get(source.item.path)!==source.item)return problem('入力が変わりました。開き直してください。');
-        source.item.file=file;source.item.edited=true;
+        preferredDrawing=$('parts').value||preferredDrawing;remember();source.item.file=d.file;source.item.edited=true;
       }else{
         if(saved!==original)return problem('登録内容が変更されました。開き直してください。');
-        const value={name,text,team:data.team?.trim()||''};
-        try{localStorage.setItem(settingKey,JSON.stringify(value))}
-        catch{return problem('ブラウザに保存できませんでした。')}
-        saved=value;showSetting();
+        saved=d.settings;showSetting();
       }
       refresh();dialog.close();
     };
-    check.postMessage({validate:true,edit:true,settings:{text,raw:source.raw}});
+    check.postMessage({validate:true,edit:true,files:hasShape(d.files)?d.files:[],settings:d.settings,
+      candidate:common?{text,raw:source.raw}:d.candidate});
   }catch(e){problem(e.message)}
 }
-$('exportSettings').onclick=()=>save(true);
-$('applySettings').onclick=()=>save(false);
+$('exportSettings').onclick=()=>save('common');
+$('exportProject').onclick=()=>save('project');
+$('applySettings').onclick=()=>save();
 })();

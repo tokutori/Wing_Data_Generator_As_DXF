@@ -1,7 +1,7 @@
 'use strict';
 const $ = id=>document.getElementById(id);
 const inputs=new Map();
-let worker, drawings, sample=false;
+let preferredDrawing=null,outputModel=null,worker, drawings, sample=false;
 function panel(output){
   document.querySelector('main').dataset.panel=output?'output':'input';
   $('showInput').setAttribute('aria-pressed',String(!output));
@@ -23,7 +23,7 @@ function reset(){
   panel(false);
   worker?.terminate();
   worker=null;
-  drawings=null;
+  drawings=outputModel=null;
   $('results').hidden=$('messages').hidden=true;
   $('messages').querySelector('pre').textContent='';
   $('parts').replaceChildren(new Option('図面がありません',''));
@@ -47,9 +47,12 @@ function refresh(){
     const row=document.createElement('div'), label=document.createElement('label');
     const box=document.createElement('input'), del=document.createElement('button');
     box.type='checkbox';box.checked=item.active;
-    box.onchange=()=>{item.manual=true;item.active=box.checked;reset()};
+    box.onchange=()=>{forgetHistory();item.manual=true;item.active=box.checked;reset()};
     del.textContent='×';del.setAttribute('aria-label',item.path+' を削除');
-    del.onclick=()=>{inputs.delete(item.path);refresh()};
+    del.onclick=()=>{
+      if(item.edited&&!confirm('編集済みの入力を削除しますか？'))return;
+      forgetHistory();inputs.delete(item.path);refresh()
+    };
     label.append(box,' '+item.path+(item.edited?'（編集済み）':''));row.append(label,del);$('list').append(row);
   }
   $('clear').disabled=!inputs.size;
@@ -61,17 +64,43 @@ function add(files,isSample=false){
     if(!/\.(csv|json|dat)$/i.test(file.name)) continue;
     const path=file.webkitRelativePath?file.webkitRelativePath.split('/').slice(1).join('/'):file.name;
     if(batch.has(path)||(!sample&&!isSample&&inputs.has(path))){
-      reset();status('同名のファイルがあります。先に削除してください。\n'+path,true);return;
+      status('同名のファイルがあります。先に削除してください。\n'+path,true);return;
     }
     batch.set(path,{file,path});
   }
-  if(!batch.size){reset();status('CSV・JSON・DATファイルを選んでください。',true);return}
+  if(!batch.size){status('CSV・JSON・DATファイルを選んでください。',true);return}
+  forgetHistory();
   if(sample||isSample) inputs.clear();
   sample=isSample;
   for(const [k,v] of batch)inputs.set(k,v);
   refresh();
 }
-$('clear').onclick=()=>{inputs.clear();sample=false;refresh()};
+const past=[],future=[];
+const snapshotInputs=()=>[...inputs].map(([k,v])=>[k,{...v}]);
+function historyButtons(){
+  $('history').hidden=!past.length&&!future.length;
+  $('backEdit').disabled=!past.length;$('forwardEdit').disabled=!future.length;
+}
+function forgetHistory(){preferredDrawing=null;past.length=future.length=0;historyButtons()}
+function remember(){
+  past.push(snapshotInputs());if(past.length>20)past.shift();
+  future.length=0;historyButtons();sample=false;
+}
+function travel(from,to){
+  if(!from.length)return;
+  to.push(snapshotInputs());inputs.clear();
+  for(const [k,v] of from.pop())inputs.set(k,v);
+  historyButtons();refresh();
+}
+$('backEdit').onclick=()=>travel(past,future);
+$('forwardEdit').onclick=()=>travel(future,past);
+const edited=()=>[...inputs.values()].some(v=>v.edited);
+window.addEventListener('beforeunload',e=>{
+  if(edited()||$('editor').dataset.dirty==='true'||saved?.edited){e.preventDefault();e.returnValue=true}
+});
+$('clear').onclick=()=>{
+  if(edited()&&!confirm('編集済みの入力もクリアしますか？'))return;
+  forgetHistory();inputs.clear();sample=false;refresh()};
 $('choose').onclick=()=>$('files').click();
 $('folder').onclick=()=>$('dir').click();
 for(const id of ['dir','files']) $(id).onchange=()=>{add($(id).files);$(id).value=''};
@@ -98,7 +127,7 @@ $('run').onclick=()=>{
   status('変換エンジンを準備しています…');
   $('run').textContent='中止する';
   $('editSettings').disabled=true;
-  const job=worker=new Worker('worker.js?v=4');
+  const job=worker=new Worker('worker.js?v=5');
   job.onerror=()=>{if(worker===job){reset();status('実行環境の読み込みに失敗しました。',true)}};
   job.onmessage=({data})=>{
     if(worker!==job)return;
@@ -106,6 +135,7 @@ $('run').onclick=()=>{
     reset();
     if(data.error){status(data.error,true);return}
     try{
+      outputModel={...data.model,applied:data.applied};
       drawings=fflate.unzipSync(data.zip,{filter:e=>/\.dxf$/i.test(e.name)});
       // Classify by output folder, not by substrings in a part or nesting filename.
       const order=['マスターDXF','三角バルサ','補強用バルサ','板取り','CNC'];
@@ -118,6 +148,8 @@ $('run').onclick=()=>{
       $('parts').replaceChildren();
       $('parts').disabled=false;
       for(const name of names)$('parts').add(new Option(name,name));
+      if(names.includes(preferredDrawing))$('parts').value=preferredDrawing;
+      preferredDrawing=null;
       $('all').href=URL.createObjectURL(new Blob([data.zip],{type:'application/zip'}));
       $('results').hidden=false;
       const source=saved?(data.applied?'デフォルト設定を適用':'個別の設定を優先'):'';
@@ -258,12 +290,12 @@ function draw(text){
   if(units>0&&a[units+2]==='4'){$('unit').textContent='mm';meter.ready()}
 }
 
-// Store only the validated processing document. Never persist inputs or outputs.
+// Defaults are tab-local. Older browser copies require an explicit decision.
 const settingKey='Wing_Data_Generator_As_DXF.default.v1';
 let saved=null, registration=null;
 function showSetting(message='',error=false){
   const label=saved ? saved.name+' ｜ '+(saved.team?'チーム '+saved.team:'チームIDなし・所属照合なし') : '未登録';
-  $('registered').textContent=message?label+'　'+message:label;
+  $('registered').textContent=message?label+'　'+message:saved?label+'（再読み込みまで）':label;
   $('registered').classList.toggle('error',error);
   $('register').textContent=saved?'変更':'JSONを登録';
   $('register').disabled=!!registration;
@@ -271,35 +303,34 @@ function showSetting(message='',error=false){
   $('forget').hidden=!saved;
   $('forget').disabled=!!registration;
 }
-function restoreSetting(){
-  registration?.terminate();
-  registration=null;
-  saved=null;
-  reset();
-  try{
-    const raw=localStorage.getItem(settingKey);
-    if(raw!==null){
-      const value=JSON.parse(raw);
-      if(!value?.text || !['name','team','text'].every(k=>typeof value[k]==='string'))throw Error();
-      saved=value;
-    }
-    showSetting();
-  }catch{
-    showSetting('保存データを読めません。再登録してください。',true);
-    $('forget').hidden=false;
-  }
+function legacyStatus(){
+  try{$('legacy').hidden=localStorage.getItem(settingKey)===null}
+  catch{$('legacy').hidden=true}
 }
-window.addEventListener('storage',e=>{
-  if(e.key===settingKey||e.key===null)restoreSetting();
-});
-window.addEventListener('pageshow',e=>{if(e.persisted)restoreSetting()});
+legacyStatus();
+window.addEventListener('storage',legacyStatus);
+$('purge').onclick=()=>{
+  if(!confirm('以前ブラウザに保存した平文の設定を削除しますか？'))return;
+  try{localStorage.removeItem(settingKey);legacyStatus()}
+  catch{showSetting('削除できませんでした。',true)}
+};
+$('recover').onclick=()=>{
+  try{
+    const v=JSON.parse(localStorage.getItem(settingKey));
+    if(typeof v.text!=='string')throw Error();
+    register(new File([v.text],v.name||'settings.json'));
+  }catch{showSetting('以前の設定を読めません。',true)}
+};
 $('register').onclick=()=>$('settingsFile').click();
 $('settingsFile').onchange=async()=>{
   const file=$('settingsFile').files[0];
   $('settingsFile').value='';
-  if(!file)return;
+  if(file)await register(file);
+};
+async function register(file){
+  if(registration||saved?.edited&&!confirm('編集中のデフォルト設定を置き換えますか？'))return;
   reset();
-  const check=registration=new Worker('worker.js?v=4');
+  const check=registration=new Worker('worker.js?v=5');
   showSetting('設定を確認しています…');
   $('run').disabled=true;
   function finish(message='',error=false){
@@ -317,17 +348,13 @@ $('settingsFile').onchange=async()=>{
       if(registration!==check)return;
       if(data.error||typeof data.team!=='string')return finish(data.error||'登録できませんでした。',true);
       const value={name:file.name,text,team:data.team};
-      try{
-        localStorage.setItem(settingKey,JSON.stringify(value));
-        saved=value;
-        finish();
-      }catch{finish('ブラウザに保存できませんでした。',true)}
+      saved=value;finish();
     };
     check.postMessage({settings:{text},validate:true});
   }catch{finish('UTF-8のJSONファイルを選択してください。',true)}
 };
 $('forget').onclick=()=>{
-  try{localStorage.removeItem(settingKey);restoreSetting()}
-  catch{showSetting('保存済みの設定を解除できませんでした。',true)}
+  if(saved?.edited&&!confirm('編集中の設定を解除しますか？'))return;
+  saved=null;reset();showSetting();
 };
-restoreSetting();
+reset();showSetting();

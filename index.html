@@ -5,13 +5,13 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; connect-src 'self'; worker-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
 <title>翼データ自動生成ソフト</title>
 <script src="theme.js?v=2"></script>
-<link rel="stylesheet" href="style.css?v=13">
+<link rel="stylesheet" href="style.css?v=5010">
 <link rel="icon" href="mark.svg">
 <script defer src="runtime/fflate.js"></script>
 <script defer src="measure.js"></script>
-<script defer src="app.js?v=8"></script>
-<script defer src="cad.js?v=4412"></script>
-<script defer src="settings-ui.js?v=3"></script>
+<script defer src="app.js?v=5010"></script>
+<script defer src="cad.js?v=5010"></script>
+<script defer src="settings-ui.js?v=5010"></script>
 <header><h1><img src="mark.svg" width="42" alt="">翼データ自動生成ソフト</h1><nav>
 <a href="https://tokutori.github.io/Wing_Design_Tools/" target="_blank" rel="noopener" aria-label="ソフト一覧を新しいタブで開く">ソフト一覧 ↗</a>
 <a href="https://github.com/tokutori/Wing_Data_Generator_As_DXF/blob/main/wing_dxf/INPUT_SPEC.md">入力仕様 ↗</a>
@@ -34,6 +34,7 @@
 <div class="row"><strong>デフォルト設定JSON</strong>
 <div><button id="register">JSONを登録</button> <button id="forget" hidden>解除</button></div></div>
 <input type="file" accept=".json" id="settingsFile" hidden>
+<div id="legacy" hidden>旧設定が平文で保存されています。自動適用は停止中です。<button id="recover">読み込む</button> <button id="purge">旧設定を削除</button></div>
 <div id="registered" role="status">未登録</div>
 <button id="editSettings">基本データを編集（図面・寸法）</button>
 </div>
@@ -47,6 +48,7 @@
 <input id="dir" type="file" multiple webkitdirectory hidden>
 </div>
 <div class="row"><button id="sample" class="link">合成サンプルを読み込む</button><button id="clear" class="link" disabled>クリア</button></div>
+<div class="row" id="history" hidden><button id="backEdit">反映を戻す</button><button id="forwardEdit">やり直す</button></div>
 <div id="list" aria-label="選択ファイル"></div>
 <button id="run" disabled>DXFを生成する　→</button>
 <div id="mobileStatus" role="status"></div>
@@ -101,12 +103,13 @@
 <p>「距離」は2点、「角度」は始点・頂点・終点の3点、「形状」は図形を選びます。点は頂点・円の中心・中点・線上に吸着します。Shiftを押しながらクリックすると自由点になります。Escで移動に戻ります。計測線は保存されません。</p>
 <p>図面は＋／−またはホイールで拡大縮小できます。拡大後はドラッグか矢印キーで移動し、「全体表示」で元に戻せます。</p>
 <p>CSVでサブフォルダ内のDATを参照する場合は、相対パスを保つため「フォルダを選択」を使います。入力専用フォルダを用意してください。処理設定や寸法は自チームで指定し、異なるチームのデータは混ぜないでください。</p>
-<p>登録した処理設定JSONのコピーはこのブラウザのサイトデータに保存されます。同じサイト（tokutori.github.io）内で共有されるため、共用端末では解除してください。元ファイルを更新したら再登録してください。個別の処理設定や変換要求の埋め込み設定がある場合はそちらを優先します。</p>
+<p>デフォルト設定はこのタブで再読み込みまで有効です。個別の設定が優先されます。共通設定には製作寸法と指定済みのチームIDが含まれます。形状込みのJSONには選択した変換要求の全リブと個別設定が含まれ、入力から再度開けます。CSV・DATは元ファイルと共通設定を一緒に選んでください。</p>
 <p>PC版の保存設定やローカル文字カタログは自動で読み込みません。入力を変更すると結果が消えるため、先に保存してください。大きなデータは端末のメモリにより処理できない場合があります。</p>
 </div></div>
 <dialog id="editor" aria-labelledby="editorTitle">
 <div class="row"><strong id="editorTitle">基本データを編集</strong><button id="closeEditor" aria-label="閉じる">×</button></div>
 <label>編集対象 <select id="editTarget"></select></label>
+<label hidden>対象リブ<select id="editRib"></select></label>
 <label>チームID <input id="owner" type="text" placeholder="チーム用ルールには必須"></label>
 <div id="groups" role="group" aria-label="設定項目">
 <button data-group="balsa">翼の二次構造</button>
@@ -116,7 +119,7 @@
 <div id="cadLayout">
 <div id="cadPanel">
 <div id="cadTools">
-<select id="cadPart" aria-label="編集する部品"><option value="support">補強用バルサ</option><option value="triangle">三角バルサ</option></select>
+<select id="cadBoard" hidden aria-label="板取り図"></select><select id="cadPart" aria-label="編集する部品"><option value="support">補強用バルサ</option><option value="triangle">三角バルサ</option></select>
 <button id="cadUndo" disabled>元に戻す</button><button id="cadRedo" disabled>やり直す</button>
 <button id="cadMinus" aria-label="図面を縮小">−</button><button id="cadPlus" aria-label="図面を拡大">＋</button><button id="cadFit">全体表示</button>
 </div>
@@ -124,12 +127,12 @@
 <div id="cadInfo"></div><div id="cadError" role="status"></div></div>
 <div id="cadValue"><span id="cadName">青い点をドラッグ、または寸法を選択</span>
 <input id="cadNumber" type="number" step="any" aria-label="選択寸法" hidden>
-<span id="cadUnit"></span></div>
+<span id="cadUnit"></span><button id="lock" hidden>寸法を固定</button></div>
 </div>
 <div id="fields"></div>
 </div>
 <div id="editorNote" role="status"></div>
-<div class="row"><button id="exportSettings">JSONを保存</button><button id="applySettings">デフォルトに登録</button></div>
+<div class="row"><button id="exportSettings">共通設定のみ保存</button><button id="exportProject">形状込みで保存（非公開用）</button><button id="applySettings">デフォルトに登録</button></div>
 </dialog>
 </main>
 <footer><span>翼データ自動生成ソフト</span><a href="https://github.com/tokutori/Wing_Data_Generator_As_DXF">GitHub ↗</a><a href="LICENSE">MIT</a><a href="runtime/LICENSE">Pyodide</a><a href="runtime/FFLATE-LICENSE">fflate</a></footer>

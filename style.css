@@ -173,3 +173,22 @@ footer{justify-content:center;flex-wrap:wrap;gap:4px 14px;padding:7px;border-top
  #cadLayout{min-height:435px}
  #cadDrawing .dimension{font-size:10px}
 }
+#editor #cadBoard{max-width: min(330px,100%)}
+#editor .invalid{outline:2px solid #e16a50}
+#editor input:read-only:not([type=button]){opacity:.72}
+#legacy{font-size:12px;color:var(--text)}
+#history button{font-size:12px;padding:3px 6px}
+#editor>.row{flex-wrap:wrap;gap:4px}
+#editor .row button{font-size:13px}
+#editor{overflow:auto}
+@media(max-width:700px){#editor #cadLayout{min-height:380px}}
+@media(max-width:900px){
+ #editor>*{flex-shrink:0}
+ #editor #cadLayout{flex:1 0 auto;min-height:0}
+ #editor #cadPanel{flex:1 0 auto;min-height:0}
+ #editor #cadStage{min-height:190px}
+ #editor #fields{height:120px}
+ #editor #editorNote{max-height:none}
+ #editor .row button{padding:5px;font-size:12px}
+ #editor #cadInfo{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+}

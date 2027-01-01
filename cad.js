@@ -1,5 +1,6 @@
 'use strict';
 const cad=(()=>{
+  const board=$('cadBoard'),lock=$('lock');
   const svg=$('cadDrawing'),fields=$('fields'),part=$('cadPart'),number=$('cadNumber');
   const field=k=>fields.querySelector('[name="'+k+'"]');
   const read=k=>Number(field(k)?.value);
@@ -7,7 +8,7 @@ const cad=(()=>{
   const shift=(a,v,s)=>[a[0]+v[0]*s,a[1]+v[1]*s];
   const unit=(a,b)=>{const dx=b[0]-a[0],dy=b[1]-a[1],l=Math.hypot(dx,dy)||1;return [dx/l,dy/l]};
   const xy=[1,0],up=[0,1];
-  let doc,layout,key,selected,geometry,frame,drag,engine,timer,id=0,waiting=false,pending=null;
+  let draft,doc,layout,key,selected,geometry,frame,drag,engine,timer,id=0,waiting=false,pending=null;
   let zoom=1,dx=0,dy=0,scale=1,example;
   let undo=[],redo=[],last={};
   function snapshot(){
@@ -24,6 +25,9 @@ const cad=(()=>{
   }
   function restore(from,to){
     if(!from.length)return;
+    if(Object.entries(from.at(-1)).some(([k,v])=>field(k).readOnly&&field(k).value!==v)){
+      $('editorNote').textContent='履歴を戻すには該当寸法の固定を解除してください。';return;
+    }
     to.push(last);last=from.pop();
     for(const [k,v] of Object.entries(last))field(k).value=v;
     history();choose(selected);refresh(0);
@@ -34,7 +38,9 @@ const cad=(()=>{
     const f=k&&field(k);
     selected=f?.type==='number'?k:null;
     for(const row of fields.querySelectorAll('.chosen'))row.classList.remove('chosen');
-    number.hidden=!selected;
+    lock.hidden=number.hidden=!selected;
+    number.readOnly=!!f?.readOnly;
+    lock.textContent=f?.readOnly?'固定を解除':'寸法を固定';
     $('cadName').textContent='青い点をドラッグ、または寸法を選択';
     $('cadUnit').textContent='';
     if(!selected)return;
@@ -44,6 +50,7 @@ const cad=(()=>{
     number.value=f.value;
     if(focus){f.scrollIntoView({block:'nearest'});number.focus({preventScroll:true});number.select()}
   }
+  lock.onclick=()=>{if(selected){field(selected).readOnly=!field(selected).readOnly;choose(selected);paint()}};
   fields.addEventListener('focusin',e=>{if(e.target.name){choose(e.target.name);paint()}});
   fields.addEventListener('input',e=>{
     if(selected===e.target.name)number.value=e.target.value;
@@ -67,17 +74,27 @@ const cad=(()=>{
   }
   function error(message){
     $('cadError').textContent=message;
+    for(const f of fields.querySelectorAll('[name]')){
+      f.classList.toggle('invalid',(message.includes('ストリンガー')&&f.name.startsWith('stringer'))||message.includes(f.name)||message.includes(layout[f.closest('div').id.slice(6)][f.name][0]));
+    }
     svg.classList.toggle('outdated',!!message);
   }
   function dispatch(){
     if(waiting||!pending)return;
     if(!engine){
-      engine=new Worker('cad-worker.js');
+      engine=new Worker('cad-worker.js?v=2');
       engine.onmessage=({data})=>{
         waiting=false;
         if(data.id===id){
           if(data.error)error('作図できません。'+data.error);
-          else{geometry=data.geometry;error('');paint()}
+          else{
+            if(data.info)$('cadInfo').textContent=data.info;
+            if(data.boards){
+              board.replaceChildren(...data.boards.map(b=>new Option(b.path,b.path)));
+              board.value=data.info;board.hidden=data.boards.length<2;
+            }
+            geometry=data.geometry;error('');paint();
+          }
         }
         dispatch();
       };
@@ -86,25 +103,24 @@ const cad=(()=>{
     waiting=true;engine.postMessage(pending);pending=null;
   }
   function refresh(delay=120){
+    $('editor').dataset.dirty=String([...fields.querySelectorAll('[name]')].some(f=>f.value!==f.dataset.initial)||(!$('owner').disabled&&!!$('owner').value));
     clearTimeout(timer);pending=null;
     const revision=++id;
+    if(geometry)error('再計算中…');
     timer=setTimeout(async()=>{
-      const p=processing();
-      if(key==='nesting'){
-        $('cadInfo').textContent='板寸法・部品間隔の模式図';
-        const w=p.nesting?.board_width_mm,h=p.nesting?.board_length_mm;
-        if(!(w>0&&h>0))return error('板幅と板長さを入力してください。');
-        geometry={w:w/10,h:h/10};error('');paint();return;
+      let actual;
+      try{actual=draft()}catch(e){return error(e.message)}
+      const view=key==='balsa'?part.value:key;
+      if(actual){
+        if(!geometry)error('作図中…');
+        pending={id:revision,params:{...actual,view,board:board.value||actual.board}};
+        dispatch();return;
       }
+      if(key==='nesting')return error('板取りの確認には形状入力が必要です。');
+      const p=processing();
       if(!p.design||!Object.keys(p.design).length)return error('「マスター生成」の寸法を入力してください。');
-      const embedded=doc.kind==='wing-dxf-conversion-request';
-      let rib=doc.ribs?.[0];
-      if(embedded){
-        if(!rib?.airfoil||rib.design)return error('個別設計または確定形状の入力です。共通設定の作図はできません。');
-        rib={...rib,chord_mm:read('inputChord')};
-        if(!(rib.chord_mm>0))return error('翼弦長は正の値を指定してください。');
-        $('cadInfo').textContent='入力の先頭リブ ／ '+(rib.airfoil.name||'翼型')+' ／ 翼弦 '+rib.chord_mm+' mm';
-      }else{
+      let rib;
+      {
         const chord=p.design.default_chord_mm;
         if(!chord)return error('「マスター生成」でdat直接入力の翼弦長を指定してください。');
         try{example??=await (await fetch('example.json?v=4412')).json()}
@@ -118,18 +134,21 @@ const cad=(()=>{
       dispatch();
     },delay);
   }
-  function start(data,labels){
-    stop();doc=data;layout=labels;last=snapshot();undo=[];redo=[];history();part.value='support';
+  function start(data,labels,build){
+    stop();draft=build;doc=data;layout=labels;last=snapshot();undo=[];redo=[];history();part.value='support';
   }
   function stop(){
     clearTimeout(timer);id++;engine?.terminate();engine=null;waiting=false;pending=null;
+    board.replaceChildren();handles.clear();draft=null;
+    $('cadError').textContent=$('cadInfo').textContent=number.value='';
     drag=geometry=frame=doc=null;svg.replaceChildren();last={};undo=[];redo=[];
   }
   function fit(){zoom=1;dx=dy=0;frame=null;paint()}
   function view(v){
-    key=v;drag=geometry=null;part.hidden=v!=='balsa';choose(null);svg.replaceChildren();
+    board.hidden=true;key=v;drag=geometry=null;part.hidden=v!=='balsa';choose(null);svg.replaceChildren();
     $('cadInfo').textContent='';error('');fit();refresh(0);
   }
+  board.onchange=()=>view(key);
   part.onchange=()=>view(key);
   $('cadFit').onclick=fit;
   function magnify(n){
@@ -148,7 +167,7 @@ const cad=(()=>{
     if(!geometry||!svg.clientWidth)return;
     svg.replaceChildren();handles.clear();
     const g=geometry,W=svg.clientWidth,H=svg.clientHeight;
-    const bounds=g.triangle||g.strip||g.outer_outline||g.outline||[[0,0],[g.h,g.w]];
+    const bounds=g.bounds||g.triangle||g.strip||g.outer_outline||g.outline||[[0,0],[g.h,g.w]];
     if(!frame){
       const xs=bounds.map(p=>p[0]),ys=bounds.map(p=>p[1]);
       const l=Math.min(...xs),r=Math.max(...xs),t=Math.max(...ys),b=Math.min(...ys);
@@ -160,7 +179,7 @@ const cad=(()=>{
     const circle=(c,r)=>{const [cx,cy]=px(c);node('circle',{cx,cy,r:r*scale,class:'hole'})};
     const specs=[];
     function handle(k,p,axis,rate,title,offset){
-      if(field(k)?.value)specs.push({k,p,axis,rate,title,offset});
+      if(field(k)?.value&&!field(k).readOnly&&!g.fixed?.includes(k))specs.push({k,p,axis,rate,title,offset});
     }
     function rim(k,c,r,offset,axis=xy){
       circle(c,r);handle(k,shift(c,axis,r),axis,20,'Ø',offset);
@@ -213,12 +232,10 @@ const cad=(()=>{
         else rim('hole_diameter_mm',c,r,[0,28]);
       });
     }else{
-      path([[0,0],[g.h,0],[g.h,g.w],[0,g.w],[0,0]]);
-      handle('board_length_mm',[g.h,g.w/2],xy,10,'板長 ',[-42,32]);
-      handle('board_width_mm',[g.h/2,g.w],up,10,'板幅 ',[0,-25]);
-      const x=g.h*.25, gap=read('gap_mm')/10;
-      for(const pos of [x,x+gap])path([[pos,0],[pos,g.w]],'guide');
-      handle('gap_mm',[x+gap,g.w/2],xy,10,'間隔 ',[0,38]);
+      for(const [a,b,sheet] of g.lines)path([a,b],sheet?'outer':'edge');
+      for(const [c,r] of g.holes)circle(c,r);
+      handle('board_length_mm',[g.h,-g.w/2],xy,10,'板長 ',[-42,32]);
+      handle('board_width_mm',[g.h/2,-g.w],up,-10,'板幅 ',[0,-25]);
     }
     for(const [i,h] of specs.entries()){
       const [cx,cy]=px(h.p),[ox,oy]=h.offset;
